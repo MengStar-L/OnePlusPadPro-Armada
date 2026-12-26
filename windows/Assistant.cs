@@ -36,25 +36,29 @@ class Assistant {
 
     static string Detect(string path){
         if(String.IsNullOrWhiteSpace(path))return "";
-        foreach(string id in new[]{"13eb708bbb65","07ea51fc9cd8"}){
-            string version="7.4.0-g"+id;
+        foreach(string id in new[]{"13eb708bbb65","07ea51fc9cd8","77f2f22ff4f9"}){
+            bool remote=id.StartsWith("77");
+            string version=(remote?"7.3.0-g":"7.4.0-g")+id;
             string name="caihong-armada-rootfs-"+version+".ext4.sparse.img.zst.part-0";
             if(File.Exists(IOPath.Combine(path,"caihong-boot-linux-"+version+".img")) &&
-                Enumerable.Range(0,4).All(i=>File.Exists(IOPath.Combine(path,name+i))))
-                return id.StartsWith("13")?"#53  ·  实机版本":"#54  ·  实验版本，未实机验证";
+                Enumerable.Range(0,remote?3:4).All(i=>File.Exists(IOPath.Combine(path,name+i))))
+                return remote?"v0.2  ·  Linux 7.3 实验版":id.StartsWith("13")?"#53  ·  实机版本":"#54  ·  实验版本，未实机验证";
         }
         return "";
     }
     void Pick(string root){
         source=root;
-        foreach(string suffix in new[]{"","inputs","ci53","ci54",@"offline\images\ci53",@"offline\images\ci54"}){
+        if(root!="")foreach(string suffix in new[]{"","inputs","ci53","ci54",@"offline\images\ci53",@"offline\images\ci54"}){
             string path=IOPath.Combine(root,suffix);
             if(Detect(path)!=""){source=path; break;}
         }
         string ver=Detect(source);
-        X("Source").Text=source=="" ? "请选择存放镜像的文件夹" : source;
-        T("Found").Text=ver==""?"需要同一套四个分卷和一个启动文件。无需手动合并。":ver+"　·　已找到 5 个文件，继续后将校验内容。";
-        T("Found").Foreground=Color(ver==""?"#7F4A13":"#087759");
+        X("Source").Text=source=="" ? "自动下载  ·  Armada OS v0.2（Linux 7.3 实验版）" : source;
+        U("Auto").Visibility=source==""?Visibility.Collapsed:Visibility.Visible;
+        U("GetImage").Visibility=source==""?Visibility.Visible:Visibility.Collapsed;
+        T("Found").Text=source==""?"来自上游 GitHub Release，约 5.23 GiB，支持断点续传。尚未实机验证。":
+            ver==""?"文件不全，请选择完整的一套文件或切回自动下载。":ver+"　·　安装前将校验本地文件。";
+        T("Found").Foreground=Color(ver.StartsWith("#53")?"#087759":"#7F4A13");
     }
     void Location(){
         var d=new DriveInfo(IOPath.GetPathRoot(work));
@@ -63,7 +67,7 @@ class Assistant {
     }
     void Browse(bool image){
         using(var dialog=new Forms.FolderBrowserDialog()){
-            dialog.Description=image?"请选择包含五个原文件的文件夹":"选择本地磁盘上的保存位置，助手会新建 OPD-Armada 文件夹";
+            dialog.Description=image?"请选择包含全部系统分卷和启动文件的文件夹":"选择本地磁盘上的保存位置，助手会新建 OPD-Armada 文件夹";
             dialog.ShowNewFolderButton=!image;
             if(dialog.ShowDialog()!=Forms.DialogResult.OK)return;
             if(image)Pick(dialog.SelectedPath);
@@ -86,13 +90,13 @@ class Assistant {
         }
         B("Start").Content=apps?"生成工具包":"检查并继续";
         T("Hint").Text=apps?"无需连接平板或重装系统。选择工具，生成后将 apps 文件夹复制到 Armada。":"请先备份个人资料，连接已解锁、已 root 的平板，在 ColorOS 开启 USB 调试。首次分区和覆盖系统有丢失数据或无法开机的风险，写入前会再次确认。";
-        T("Status").Text=apps?"常用三项可以离线打包。":"系统安装需约 90 GiB 空间。助手会自动备份，并按需联网准备工具。";
+        T("Status").Text=apps?"常用三项可以离线打包。":"含自动下载请预留 96 GiB。助手会自动备份，并按需联网准备工具。";
         U("Open").Visibility=Visibility.Collapsed;
     }
 
     bool Confirm(string key,string msg){
         var risk=new Dictionary<string,string>{{"FIRST","进入首次分区流程"},{"SHRINK OPD2404 64","我已备份并有恢复途径"},
-            {"COMMIT GPT","缩小数据区并改写分区表"},{"ERASE LINUX","清空 Linux 并安装"},{"FLASH BOOT_A","覆盖 boot_a"},{"EXPERIMENTAL 54","接受实验版本"}};
+            {"COMMIT GPT","缩小数据区并改写分区表"},{"ERASE LINUX","清空 Linux 并安装"},{"FLASH BOOT_A","覆盖 boot_a"},{"EXPERIMENTAL 54","接受实验版本"},{"EXPERIMENTAL 73","使用 7.3 实验版"}};
         if(key=="SDK"){
             var choice=MessageBox.Show(w,msg+"\n\n是 = 同意并下载，否 = 仅打开许可页面，取消 = 停止。","Android SDK",MessageBoxButton.YesNoCancel,MessageBoxImage.Question,MessageBoxResult.Cancel);
             if(choice==MessageBoxResult.No)Visit("https://developer.android.com/studio/terms");
@@ -169,9 +173,8 @@ class Assistant {
     void Start(string mode){
         if(busy)return;
         var items=Keys.Where((name,i)=>C(Boxes[i]).IsChecked==true).ToArray();
-        if(mode=="auto" && Detect(source)==""){
-            Browse(true);
-            if(Detect(source)==""){T("Status").Text="尚未找到完整文件，请点「获取镜像」查看来源。";return;}
+        if(mode=="auto" && source!="" && Detect(source)==""){
+            T("Status").Text="文件不全，请重新选择文件夹或切回自动下载。";return;
         }
         if(mode=="apps" && items.Length==0){MessageBox.Show(w,"请至少选一个工具。");return;}
         if((mode=="apps"||mode=="auto") && items.Contains("ssh") &&
@@ -222,8 +225,16 @@ class Assistant {
             w.ShowInTaskbar=false;w.Opacity=0;
         }
         Location();Pick("");
-        if(!smoke)foreach(string d in new[]{Here,IOPath.Combine(Home,"Downloads")}){Pick(d);if(Detect(source)!="")break;}
-        if(Detect(source)=="")Pick("");
+        if(!smoke){
+            string best="";
+            foreach(string d in new[]{Here,IOPath.Combine(Home,"Downloads")}){
+                Pick(d);
+                string found=Detect(source);
+                if(found.StartsWith("#53")){best=source;break;}
+                if(found!="" && best=="")best=source;
+            }
+            Pick(best);
+        }
         Tab(smoke);
         B("AppsTab").Click+=(s,e)=>Tab(true);
         B("SystemTab").Click+=(s,e)=>Tab(false);
@@ -233,7 +244,8 @@ class Assistant {
         B("Check").Click+=(s,e)=>Start("check");
         B("Backup").Click+=(s,e)=>Start("backup");
         B("Default").Click+=(s,e)=>{for(int i=0;i<Boxes.Length;i++)C(Boxes[i]).IsChecked=i<3;};
-        B("GetImage").Click+=(s,e)=>Visit(Repo+"/blob/main/docs/images.md");
+        B("Auto").Click+=(s,e)=>Pick("");
+        B("GetImage").Click+=(s,e)=>Start("download");
         B("Guide").Click+=(s,e)=>Visit(Repo+(writing?"/blob/main/docs/recovery.md":"#readme"));
         B("Open").Click+=(s,e)=>{if(Directory.Exists(folder))Visit(folder);};
         w.Closing+=(s,e)=>{if(busy){e.Cancel=true;MessageBox.Show(w,"操作仍在进行，请等待完成后再关闭窗口。");}};

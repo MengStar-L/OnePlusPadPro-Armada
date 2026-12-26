@@ -34,8 +34,8 @@ def plan():
     print("仅支持 OPD2404 · 12+256 GB · ColorOS 17.0.0.101(CN01) · 已解锁且 A 槽正常")
     print("已有分区 → 备份 → 可选工具 → 覆盖 linux → 临时试启动两套系统 → 安装菜单")
     print("首次分区还将缩小 userdata 并修改 GPT，有永久丢失数据及无法开机的风险。")
-    print("请先阅读 README 和 docs/recovery.md。以下五个文件需要自备，文件名与校验值均须匹配。")
-    for ver, src in [(53, SOURCES), (54, NEW)]:
+    print("请先阅读 README 和 docs/recovery.md。图形助手可自动下载 v0.2。命令行版可用以下任一套文件。")
+    for ver, src in [(53, SOURCES), (54, NEW), ('v0.2', RELEASE)]:
         print("任选一整套，构建 #", ver)
         for name in src:
             print(" ", name)
@@ -104,7 +104,16 @@ def build_image(work, cache, src, stock, ident, items, pub, old=None, new=None, 
     return remote, files, info, meta
 
 
-def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_tools=None, expected_device=None):
+def confirm_release():
+    confirm(
+        "上游 Armada OS v0.2 使用 Linux 7.3，已通过电脑离线构建检查，尚未在平板上实测。"
+        "内核和设备树与实机版 #53（7.4）不同，可能无法启动或部分硬件不可用。"
+        "如有 #53 完整文件，建议取消后选择本地文件。继续仍需单独确认写入。",
+        "EXPERIMENTAL 73",
+    )
+
+
+def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_tools=None, expected_device=None, approved_source=None):
     mode = a.mode or select()
     if mode == "plan":
         return plan()
@@ -140,7 +149,12 @@ def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_
         "工作盘需要至少 85 GiB 可用空间，请用 --work 指定其他磁盘",
     )
     source = a.source.resolve()
-    if profile(source) == NEW and mode != "build":
+    selected = profile(source)
+    if approved_source is not None:
+        need(selected == approved_source, "镜像版本已变化，请重新检查")
+    elif selected == RELEASE and mode != "build":
+        confirm_release()
+    if selected == NEW and mode != "build":
         confirm(
             "检测到第 54 次构建。仅通过电脑离线验证，尚未在平板上实测，存在启动失败风险。",
             "EXPERIMENTAL 54",
@@ -203,7 +217,7 @@ def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_
 def main():
     p = argparse.ArgumentParser(description="一加平板 Pro · Armada OS 双系统安装助手")
     p.add_argument("mode", choices=MODES, nargs="?", help="不填时显示菜单")
-    p.add_argument("--source", type=Path, default=ROOT / "inputs", help="五个原始文件所在目录")
+    p.add_argument("--source", type=Path, default=ROOT / "inputs", help="同一套原始文件所在目录")
     p.add_argument("--work", type=Path, help="仓库之外的私有目录，默认用户目录下 OPD-Armada")
     p.add_argument("--stock", type=Path, help="本机原厂 boot_a.img")
     p.add_argument("--partuuid", help="离线构建目标 linux 的 PARTUUID")

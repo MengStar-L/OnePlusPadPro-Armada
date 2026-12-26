@@ -56,17 +56,22 @@ def payloads(source):
     size = u32(blob, 8)
     off = 4096 + align(size, 4096)
     k, d = blob[4096 : 4096 + size], blob[off : off + u32(blob, 1648)]
-    assert digest(k) == (
-        "93af065c3aef8b587390a4ddc2e0012bcf7858ec4278f1108a71cfa116f427b5"
-        if sources == NEW
-        else "c2e1c60352a9d612803d2b2eab55a6c6f43a470d2c50b343f90b90bcc0d8285c"
-    )
-    assert digest(d) == "efd64c43c27dd96937ab1b9b692a82a3201bcbd557ce61183f468de9696156f4"
+    if sources == RELEASE:
+        assert digest(k) == "24c1019550241e18504c148ffdf68680b84e1b7f37a87f1b5b9ecce9ea9457ef"
+        assert digest(d) == "b92da2dd6f16fffe6f7241ce2ebc7758b9b87f5b4d63e1d2b997e4cc2072f4c8"
+        assert b"Linux version 7.3.0-g77f2f22ff4f9 " in k
+    else:
+        assert digest(k) == (
+            "93af065c3aef8b587390a4ddc2e0012bcf7858ec4278f1108a71cfa116f427b5"
+            if sources == NEW
+            else "c2e1c60352a9d612803d2b2eab55a6c6f43a470d2c50b343f90b90bcc0d8285c"
+        )
+        assert digest(d) == "efd64c43c27dd96937ab1b9b692a82a3201bcbd557ce61183f468de9696156f4"
     assert u64(k, 16) >= len(k) and k[56:60] == b"ARMd" and u64(k, 8) == 0 and len(d) <= 262144
     return k, d
 
 
-def compile_shim(W, cache, k, ident):
+def compile_shim(W, cache, k, ident, upstream_73=False):
     mark = cache / "armada-mark-white.svg"
     digest = "ee27cf5a201b9c8240ed540f676d31be4ee7e27688fe62c08ced54bb1050711b"
     if not mark.exists():
@@ -98,6 +103,7 @@ def compile_shim(W, cache, k, ident):
         "-DOPD_KSIZE=" + str(len(k)),
         "-DOPD_KRUNTIME=" + str(u64(k, 16)),
         "-D" + kind.upper(),
+        *(["-DOPD_V02"] if upstream_73 else []),
         "-target",
         "aarch64-freestanding-none",
         "-Os",
@@ -156,7 +162,7 @@ def make(f, source, raw):
     man += (
         entry(0, len(base), 1, 5, 21, b"ColorOS")
         + struct.pack("<QQIIQIIIQI", off, len(k), 1, 12, 0, 0, 2, 21, 0, 8)
-        + b"Linux7.4"
+        + (b"Linux7.3" if profile(source) == RELEASE else b"Linux7.4")
     )
     man += entry(dt, 262144, 5, 0, 16, b"caihong") + entry(s, len(shim), 3, 4, 16, b"kShimC")
     img = bytearray(align(mo + len(man), 4096))
@@ -256,7 +262,7 @@ def build(work, cache, source, original, ident):
         "avbtool 不匹配",
     )
     stock(original)
-    raw = compile_shim(work, cache, payloads(source)[0], ident)
+    raw = compile_shim(work, cache, payloads(source)[0], ident, profile(source) == RELEASE)
     b = make(original, source, raw)
     meta = verify(b, original, source, raw)
     (work / "temporary.img").write_bytes(b)

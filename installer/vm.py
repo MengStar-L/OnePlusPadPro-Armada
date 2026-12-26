@@ -49,7 +49,7 @@ def tools(host):
 def customize(work, host, ident, bundle, sources):
     linux_id(ident)
     disk = checked(work / "root.ext4")
-    need("," not in str(disk) and disk.stat().st_size == 19058917376, "构建路径/尺寸不正确")
+    need("," not in str(disk) and disk.stat().st_size == raw_size(sources), "构建路径/尺寸不正确")
     need(sha(disk) == raw_hash(sources), "原始镜像 SHA-256 不符")
     sums = tools(host)
     exe = Path(tool("qemu-system-x86_64"))
@@ -65,12 +65,14 @@ def customize(work, host, ident, bundle, sources):
     for name in sums:
         if name.endswith(".apk"):
             add("apk/" + name, (host / "apk" / name).read_bytes())
+    boot = next(name for name in sources if name.startswith("caihong-boot-linux-"))
+    kernel = boot.removeprefix("caihong-boot-linux-").removesuffix(".img")
     for f in sysdir.iterdir():
         if f.is_file():
             add(
                 "kit/" + f.name,
                 f.read_bytes()
-                .replace(b"13eb708bbb65", b"07ea51fc9cd8" if sources == NEW else b"13eb708bbb65")
+                .replace(b"@KERNEL@", kernel.encode())
                 .replace(b"@UUID@", ident.encode())
                 .replace(b"@DISPLAY@", str(uuid.uuid4()).encode()),
             )

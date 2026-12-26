@@ -149,7 +149,11 @@ static bool tree_patch(void *out,int cap,Range *mem,int nr,char suffix){
     if(m<0||fdt_setprop(out,m,"reg",cells,nr*16))return false;
     int chosen=fdt_path_offset(out,"/chosen");
     if(chosen<0||fdt_getprop(out,chosen,"linux,initrd-start",NULL)||fdt_getprop(out,chosen,"linux,initrd-end",NULL))return false;
-    const char *cmd="console=tty0 fbcon=nodefer consoleblank=0 rw root=PARTUUID=" OPD_UUID " rootfstype=ext4 rootwait=30 loglevel=5 ufshcd_core.use_mcq_mode=0 efi=noruntime pstore.backend=none systemd.mask=caihong-hw-report.service panic=15 opdshim.v=steam";
+    const char *cmd="console=tty0 fbcon=nodefer consoleblank=0 rw root=PARTUUID=" OPD_UUID " rootfstype=ext4 rootwait=30 loglevel=5 ufshcd_core.use_mcq_mode=0 efi=noruntime pstore.backend=none systemd.mask=caihong-hw-report.service panic=15 opdshim.v=steam"
+#ifdef OPD_V02
+        " clk_ignore_unused pd_ignore_unused regulator_ignore_unused"
+#endif
+        ;
     char args[384];unsigned n=strlen(cmd);
     if(n+sizeof(" androidboot.slot_suffix=_a")>sizeof(args))return false;
     memcpy(args,cmd,n+1);

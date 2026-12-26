@@ -6,7 +6,7 @@
 
 ### [⬇ 下载 Windows 安装助手](https://github.com/MengStar-L/OnePlusPadPro-Armada/releases/latest/download/Armada-Setup.exe)
 
-一个 EXE，双击运行。无需手动安装 Python、编译器或输入命令。
+**只下载这一个 EXE。** 助手自动下载和校验系统镜像，支持断点续传，无需登录 GitHub。
 
 <img src="docs/menu-pon.png" width="450" alt="启动菜单中选中了 Armada OS">
 
@@ -14,11 +14,14 @@
 
 ## 安装双系统
 
-仅支持 **国行 OPD2404 · 12 + 256 GB · ColorOS 17.0.0.101(CN01)**。需已解锁、已 root、能进入 Bootloader Fastboot，电脑使用 Windows x64 并预留 90 GiB。
+仅支持 **国行 OPD2404 · 12 + 256 GB · ColorOS 17.0.0.101(CN01)**。需已解锁、已 root、能进入 Bootloader Fastboot，电脑使用 Windows x64 并预留 96 GiB。
 
-1. [准备 Armada OS 镜像](docs/images.md)，把五个文件和安装助手放在同一文件夹。
-2. 在 ColorOS 开启 USB 调试，连接电脑，双击 **Armada-Setup.exe**。
-3. 勾选想要的功能，点 **检查并继续**。助手自动准备工具、备份关键分区、识别是否需要首次分区，并引导你试启动两个系统。
+1. 双击 **Armada-Setup.exe**，选择保存位置。想先备好镜像，可以直接点 **仅下载镜像**。
+2. 在 ColorOS 开启 USB 调试，连接电脑，勾选想装的小工具。
+3. 点 **检查并继续**。助手会检查平板、下载缺少的文件、备份关键分区，写入前会单独确认。
+
+> [!IMPORTANT]
+> 自动下载来自 [Caihong v0.2](https://github.com/Osilvfe/caihong-linux-rootfs/releases/tag/v0.2)，约 **5.23 GiB**，使用 **Linux 7.3 实验版**，仅通过电脑离线验证。实机使用的是 **7.4 #53**，已有这套文件请点 **使用本地镜像**。[版本与下载帮助](docs/images.md)
 
 > [!WARNING]
 > 请先另行备份照片、应用和存档。首次分区会修改 GPT，重装会清空 Linux，安装菜单会覆盖引导，失败可能无法开机。遇到异常请[查看恢复指南](docs/recovery.md)。

@@ -1,22 +1,30 @@
-# 准备 Armada OS 镜像
+# 下载 Armada OS 镜像
 
-[返回首页](../README.md)
+[返回首页](../README.md) · [下载 Windows 助手](https://github.com/MengStar-L/OnePlusPadPro-Armada/releases/latest/download/Armada-Setup.exe)
 
-**已经有五个文件？** 把助手放到它们旁边，或点「选择文件夹」。找到五个文件后，助手会在安装前校验内容。只装小工具可以跳过此页。
+## 没有镜像
 
-## 第一次下载
+打开助手，保持 **自动下载**。连上平板点 **检查并继续**，也可以先点 **仅下载镜像**。仅下载不访问平板，约需 6 GiB 空间，完整安装建议预留 96 GiB。
 
-登录 GitHub，打开 [Caihong 第 54 次构建](https://github.com/Osilvfe/caihong-linux-rootfs/actions/runs/51601433827)。下载下面五项，放进同一文件夹，保留原名。拿到 ZIP 时先解出其中的文件。分卷不必合并。
+文件来自 [Caihong v0.2](https://github.com/Osilvfe/caihong-linux-rootfs/releases/tag/v0.2)，共 5.23 GiB，包含三个 Armada 分卷和配套启动文件。下载后会核对[文件大小和 SHA-256](../sources-v02.json)，不用解压或合并。
 
-| 文件 | 上游下载 |
-| --- | --- |
-| Armada 系统分卷 | [00](https://github.com/Osilvfe/caihong-linux-rootfs/actions/runs/51601433827/artifacts/17778258719)　[01](https://github.com/Osilvfe/caihong-linux-rootfs/actions/runs/51601433827/artifacts/17778243909)　[02](https://github.com/Osilvfe/caihong-linux-rootfs/actions/runs/51601433827/artifacts/17779510461)　[03](https://github.com/Osilvfe/caihong-linux-rootfs/actions/runs/51601433827/artifacts/17778637100) |
-| 配套启动文件 | [boot-linux.img](https://github.com/Osilvfe/caihong-linux-rootfs/actions/runs/51601433827/artifacts/17779246110) |
+- **中途断网**　保持保存位置不变，再点一次即可续传。请保留 `.partial` 文件。
+- **下次安装**　使用相同保存位置，助手会复查并复用 `OPD-Armada/images/caihong-v0.2` 内的文件。安装工具仍可能需要联网。
+- **已有文件校验失败**　助手不会覆盖正式文件。请将提示中指定的文件移出缓存文件夹，再次下载。
+- **只装小工具**　可直接跳过镜像下载。
 
-> [!IMPORTANT]
-> 这套 #54 仅做过电脑验证。上游标注的保留期限到 **2026 年 12 月 27 日 UTC**。链接失效且构建页面没有文件时，需要使用此前保存的完整文件。项目未另行分发系统镜像。**拿不到文件请不要改分区**。
+## 已有镜像
 
-此前保存的 [#53 实机版](../sources.json) 也能使用。请勿混用两套文件。只选文件名含 **caihong-armada-rootfs** 的四个分卷，以及同一批 **caihong-boot-linux** 文件。文件名里的 7.4 指内核版本。
+点 **使用本地镜像**，选择同一版本全部分卷和启动文件所在的目录。文件完整时，助手也能识别放在 EXE 旁的本地镜像。点 **切回自动下载** 可恢复上游 v0.2。
+
+| 支持的版本 | 内核 | 实机情况 |
+| --- | --- | --- |
+| [#53](../sources.json) · 4 分卷 + 启动文件 | 7.4.0-g13eb708bbb65 | 已在一台 OPD2404 启动，有完整文件时优先选用 |
+| [#54](../sources-54.json) · 4 分卷 + 启动文件 | 7.4.0-g07ea51fc9cd8 | 仅电脑验证 |
+| [v0.2](../sources-v02.json) · 3 分卷 + 启动文件 | 7.3.0-g77f2f22ff4f9 | 仅电脑验证，支持自动下载 |
+
+> [!WARNING]
+> v0.2 的内核和设备树与实机版不同，可能无法开机或部分硬件不可用。已有双系统菜单的设备需要匹配原先的启动载荷和原厂备份，不能通过这个选项直接降级。请勿混用文件、擦除 DTBO 或照搬上游切槽命令。
 
 ## 怎么看安装进度？
 

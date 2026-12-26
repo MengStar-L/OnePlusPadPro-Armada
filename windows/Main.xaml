@@ -56,11 +56,12 @@
     <StackPanel>
      <StackPanel Name="SystemPanel">
       <DockPanel Margin="0,0,0,7">
-       <Button DockPanel.Dock="Right" Name="GetImage" Content="获取镜像 ↗" Background="Transparent" Padding="4,2" FontSize="13"/>
+       <Button DockPanel.Dock="Right" Name="GetImage" Content="仅下载镜像" Background="Transparent" Padding="4,2" FontSize="13"/>
+       <Button DockPanel.Dock="Right" Name="Auto" Content="切回自动下载" Background="Transparent" Padding="4,2" FontSize="13"/>
        <TextBlock FontWeight="Bold" FontSize="15">Armada OS 镜像</TextBlock>
       </DockPanel>
       <DockPanel>
-       <Button DockPanel.Dock="Right" Name="Browse" Content="选择文件夹" Margin="9,0,0,0"/>
+       <Button DockPanel.Dock="Right" Name="Browse" Content="使用本地镜像" Margin="9,0,0,0"/>
        <TextBox Name="Source" IsReadOnly="True" FontSize="13"/>
       </DockPanel>
       <TextBlock Name="Found" Foreground="#566885" FontSize="12" Margin="0,7,0,9" TextWrapping="Wrap"/>

@@ -1,6 +1,11 @@
-"""Optional local download using the user's own GitHub CLI login."""
+"""Download publicly available v0.2 files or opt into the older CI workflow."""
+from pathlib import Path
+import sys
 
-from common import NEW, checked, need, sha, tool, run, ROOT, json, sp, Path, shutil
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release
+
+from common import NEW, checked, need, sha, tool, run, ROOT, json, sp, shutil
 import argparse
 
 TARGET = "repos/Osilvfe/caihong-linux-rootfs/actions/"
@@ -47,10 +52,16 @@ def download(dest):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(
-        description="下载 Armada OS 配套文件，无需连接设备。需要已登录的 GitHub CLI。"
+        description="下载上游 Armada OS v0.2，无需登录或连接设备。"
     )
     p.add_argument("directory", type=Path, nargs="?", default=ROOT / "inputs")
+    p.add_argument("--ci54", action="store_true", help="尝试通过已登录的 GitHub CLI 下载 #54")
+    args = p.parse_args()
     try:
-        download(p.parse_args().directory.resolve())
+        dest = args.directory.resolve()
+        if args.ci54:
+            download(dest)
+        else:
+            print(release.download(dest, exact=True))
     except (OSError, ValueError, sp.CalledProcessError) as e:
         raise SystemExit(str(e))

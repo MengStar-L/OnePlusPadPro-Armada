@@ -5,7 +5,7 @@ test -x var/home/armada/.local/share/Steam/steamrtarm64/steam
 test -f usr/share/wayland-sessions/plasma.desktop
 test -d usr/share/applications
 test -f usr/lib/firmware/novatek/DT-novatek-nt36532.bin
-test -d usr/lib/modules/7.4.0-g13eb708bbb65
+test -d usr/lib/modules/@KERNEL@
 for f in bash blockdev kdialog ip sshd dnsmasq kscreen-doctor ss FEX gamescope; do test -x usr/bin/$f; done
 echo 'base checked'
 mkdir -p etc/systemd/system-generators etc/systemd/system/iio-sensor-proxy.service.d

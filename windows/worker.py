@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'installer')]
-import flash, device, portable, gpt
-from common import STOCK, SOURCES, NEW, GIB, checked, sha, need, profile
+import flash, device, portable, gpt, release
+from common import STOCK, SOURCES, NEW, RELEASE, GIB, checked, sha, need, profile
 
 def send(kind, *fields):
     print('@@'+json.dumps([kind,*map(str,fields)],ensure_ascii=False),flush=True)
@@ -23,11 +23,11 @@ def locate(folder):
     candidates = [folder, folder/'inputs', folder/'ci53', folder/'ci54',
                   folder/'offline/images/ci53',folder/'offline/images/ci54']
     for d in candidates:
-        for group in (SOURCES,NEW):
+        for group in (SOURCES,NEW,RELEASE):
             if all((d/n).is_file() for n in group):
                 profile(d)
                 return d
-    raise ValueError('未找到同一版本的四个 Armada 分卷和启动文件。请选择存放这五个文件的文件夹。')
+    raise ValueError('未找到完整镜像。请切回自动下载，或选择存放同一版本全部文件的文件夹。')
 
 def original():
     send('stock','请选择这台平板之前备份的原厂 boot_a.img。没有备份请取消。')
@@ -48,13 +48,19 @@ def route(pair):
 
 def main(config):
     mode,items=config['mode'],config['items']
-    need(mode in ('apps','check','backup','auto'), '操作无效')
+    need(mode in ('apps','check','backup','auto','download'), '操作无效')
     need(set(items)<=flash.ITEMS.keys(),'工具选择无效')
     device.dialog=ask
     base=Path(config['work']).resolve()
     need(not base.is_relative_to(ROOT) and ',' not in str(base), '请选择不含逗号的本地工作目录')
     base.mkdir(parents=True,exist_ok=True)
-    source=Path(config['source'])
+    if mode=='download':
+        send('stage','从 GitHub 下载 Armada OS v0.2 · 无需连接平板')
+        folder=release.download(base)
+        send('folder',folder)
+        send('done','下载和校验完成。保持保存位置不变，点「检查并继续」即可复用。')
+        return
+    source=Path(config['source']) if config['source'] else None
     args=SimpleNamespace(work=base,mode=mode,source=source,stock=None,public_key=None)
     if mode=='apps':
         need(items,'请至少勾选一项工具')
@@ -66,7 +72,7 @@ def main(config):
         return
     if mode=='auto':
         need(shutil.disk_usage(base).free>=90*GIB,'完整安装需要约 90 GiB 工作空间，请换一个磁盘。')
-        args.source=locate(source)
+        args.source=locate(source) if source else None
     send('stage','检查平板 · 请允许 USB 调试和 root')
     if not (base/'downloads'/'adb.zip').is_file():
         device.confirm("需要从 Google 下载 Android 调试工具（约 8 MB）。请先阅读使用帮助中的 Android SDK 许可，确认同意后继续。","SDK")
@@ -87,13 +93,19 @@ def main(config):
     if current!=STOCK:
         need(exists,'原厂引导不匹配，拒绝首次分区')
         args.stock=original()
+    selected=profile(args.source) if args.source else RELEASE
+    if selected==RELEASE:
+        flash.confirm_release()
+        if not args.source:
+            send('stage','从 GitHub 下载并校验 Armada OS v0.2')
+            args.source=release.download(base,install=True)
     send('stage','核对系统文件并备份平板')
     def setup():
         send('stage','准备安装工具 · 首次联网下载可能需要几分钟')
         portable.prepare(base,'full',items)
         send('stage','制作这台平板专用的系统镜像')
     flash.execute(args,items_selected=items,notify=work_ready,request_stock=original,prepare_tools=setup,
-                  expected_device=(dev.serial,pair,current))
+                  expected_device=(dev.serial,pair,current),approved_source=selected)
     send('done','已完成安装。重启时用音量键选择系统，短按电源确认。请妥善保存 backup。')
 
 if __name__=='__main__':

@@ -1,7 +1,7 @@
 import struct, hashlib
 from pathlib import Path
 import zstandard as zs
-from common import raw_hash
+from common import RELEASE, raw_hash, raw_size
 
 
 def extract(source, raw, sources):
@@ -10,7 +10,7 @@ def extract(source, raw, sources):
         for k, v in sorted(sources.items())
         if "armada-rootfs" in k
     ]
-    assert len(rows) == 4 and __debug__
+    assert len(rows) == (3 if sources == RELEASE else 4) and __debug__
 
     class Split:
         def __init__(self):
@@ -20,7 +20,7 @@ def extract(source, raw, sources):
         def read(self, n):
             while True:
                 if not self.f:
-                    if self.n >= 4:
+                    if self.n >= len(rows):
                         return b""
                     r = rows[self.n]
                     p = source / r["name"]
@@ -89,9 +89,9 @@ def extract(source, raw, sources):
                 assert kind == 0xCAC4 and size == 0 and total == 16
                 read(4)
             assert out.tell() <= blocks * bs
-        assert out.tell() == blocks * bs and not z.read(1) and stream.n == 4
+        assert out.tell() == blocks * bs and not z.read(1) and stream.n == len(rows)
         out.truncate()
     with raw.open("rb") as f:
-        assert raw.stat().st_size == 19058917376 and hashlib.file_digest(
+        assert raw.stat().st_size == raw_size(sources) and hashlib.file_digest(
             f, "sha256"
         ).hexdigest() == raw_hash(sources)

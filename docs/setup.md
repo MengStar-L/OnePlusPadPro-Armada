@@ -14,7 +14,7 @@
 | 只读检查或备份 | 另装 [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)，让 `adb` 和 `fastboot` 可从终端运行 |
 | 打包 USB 传输 | 另装 [Git](https://git-scm.com/download/win) 和 [Zig 0.14.1](https://ziglang.org/download/#release-0.14.1) |
 | 打包 SSH | 另启用 Windows OpenSSH 客户端，提供 `ssh-keygen` |
-| 安装整套系统 | 以上工具、[Go 1.22+](https://go.dev/dl/)、[7-Zip](https://www.7-zip.org/)、[QEMU x64](https://www.qemu.org/download/#windows)、OpenSSL、下方 Python 依赖及五个上游文件 |
+| 安装整套系统 | 以上工具、[Go 1.22+](https://go.dev/dl/)、[7-Zip](https://www.7-zip.org/)、[QEMU x64](https://www.qemu.org/download/#windows)、OpenSSL、下方 Python 依赖及一整套上游文件 |
 
 完整安装需要 Windows 字体 Segoe UI、Segoe UI Semibold 和微软雅黑。OpenSSL 可使用 Git for Windows 附带的版本。安装工具后重开终端，逐项确认可用。若只有当前窗口设置了 PATH，请在该窗口运行 `.\Start.cmd`。
 
@@ -29,7 +29,9 @@ python -m venv .venv
 
 ## 下载 Armada OS
 
-**一次只使用同一行的五个文件。** 上游在 GitHub Actions 的 Artifacts 区提供构建文件。登录 GitHub 后进入对应链接，下载文件本体，放入项目根目录的 `inputs` 文件夹。若拿到的是 ZIP，先解出其中的同名文件。保留原始分卷，请勿自行合并或解压 Zstandard 数据。
+运行 `python -X utf8 -IB installer/download.py` 即可把[上游 v0.2](https://github.com/Osilvfe/caihong-linux-rootfs/releases/tag/v0.2) 下载到空的 `inputs` 目录，免登录，支持断点续传。它是 Linux 7.3 实验版，未实机验证。已有其他版本请分目录保存，用 `--source` 指定完整的本地文件夹。
+
+**使用 Linux 7.4 时，只使用同一行的五个文件。** 上游在 GitHub Actions 的 Artifacts 区提供构建文件。登录 GitHub 后进入对应链接，下载文件本体，放入项目根目录的 `inputs` 文件夹。若拿到的是 ZIP，先解出其中的同名文件。保留原始分卷，请勿自行合并或解压 Zstandard 数据。
 
 | 构建 | 对应内核 | 验证范围 |
 | --- | --- | --- |
@@ -50,7 +52,7 @@ inputs/
 也可以用已登录的 [GitHub CLI](https://cli.github.com/) 尝试下载 #54。此命令只访问电脑与 GitHub，不连接平板。
 
 ```powershell
-python -X utf8 -IB installer/download.py
+python -X utf8 -IB installer/download.py --ci54
 ```
 
 > [!IMPORTANT]
