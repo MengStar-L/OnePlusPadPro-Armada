@@ -75,7 +75,7 @@ def check_current(current, work, ident):
         )
 
 
-def build_image(work, cache, src, stock, ident, items, pub, old=None, new=None):
+def build_image(work, cache, src, stock, ident, items, pub, old=None, new=None, *, compact=False):
     from extract import extract
     from pack import pack
     from boot import build
@@ -93,6 +93,10 @@ def build_image(work, cache, src, stock, ident, items, pub, old=None, new=None):
     arc = work / "armada.opd"
     info = pack(raw, arc)
     save(work / "pack.json", info)
+    # The validated compressed archive is the only input to the writer.
+    if compact:
+        need(sha(checked(arc)) == info["sha256"],"打包后校验失败，已保留原镜像")
+        checked(raw).unlink()
     remote = "/data/local/tmp/opd-" + uuid.uuid4().hex
     files = actions.helpers(work, remote, info, old, new)
     save(work / "helpers.json", dict(files=files, path=remote))
@@ -100,7 +104,7 @@ def build_image(work, cache, src, stock, ident, items, pub, old=None, new=None):
     return remote, files, info, meta
 
 
-def execute(a):
+def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_tools=None, expected_device=None):
     mode = a.mode or select()
     if mode == "plan":
         return plan()
@@ -114,12 +118,16 @@ def execute(a):
     base.mkdir(parents=True, exist_ok=True)
     work = base / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
     work.mkdir(mode=0o700)
+    if notify:
+        notify(work)
     cache = base / "cache"
     print("本次私有工作目录", work, flush=True)
     os.environ["ZIG_GLOBAL_CACHE_DIR"] = str(cache / "zig")
     os.environ["ZIG_LOCAL_CACHE_DIR"] = str(cache / "zig-local")
     if mode == "apps":
-        dest = bundle(work, cache, choose(), a.public_key)
+        dest = bundle(work, cache, choose() if items_selected is None else items_selected, a.public_key)
+        if notify:
+            return dest
         print("仅将此 apps 目录复制到 Armada，进入该目录执行 sudo python3 -IB install.py", dest)
         return
     if mode == "backup":
@@ -146,6 +154,8 @@ def execute(a):
     else:
         dev = Device()
         pair = dev.probe()
+        if expected_device:
+            need((dev.serial, pair, dev.bootsum()) == expected_device, "设备、分区或引导已改变，请重新检查")
         ident, after = supported(pair, mode)
         if mode == "partition":
             old, new = pair, after
@@ -153,6 +163,8 @@ def execute(a):
         need(verified_backup(work)["boot_a.img"] == previous, "引导备份不匹配")
         stock = work / "backup/boot_a.img"
         if previous != STOCK:
+            if request_stock and mode == 'install' and not a.stock:
+                a.stock = request_stock()
             need(
                 mode == "install" and a.stock,
                 "需要匹配的原厂 boot_a。仅允许原厂或与本工具相同载荷的菜单。",
@@ -160,10 +172,12 @@ def execute(a):
             stock = a.stock.resolve()
         dev.probe(pair, previous)
     need(sha(checked(stock)) == STOCK, "原厂引导校验失败，禁止继续")
-    items = choose()
+    items = choose() if items_selected is None else items_selected
+    if prepare_tools:
+        prepare_tools()
     print("所选组件", "、".join(ITEMS[k][0] for k in items) or "无")
     path, files, info, meta = build_image(
-        work, cache, source, stock, ident, items, a.public_key, old, new
+        work, cache, source, stock, ident, items, a.public_key, old, new, compact=notify is not None
     )
     if mode == "build":
         return

@@ -170,6 +170,7 @@ def main():
     arg.add_argument("--bundle", type=Path, default=HERE)
     arg.add_argument("--only", nargs="+", choices=ITEMS)
     arg.add_argument("--vm", action="store_true", help=argparse.SUPPRESS)
+    arg.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
     a = arg.parse_args()
     if a.vm:
         need(
@@ -197,7 +198,9 @@ def main():
         if set(items) & {"mtp", "ssh"}:
             need((root / "usr/local/sbin/opd-storage").is_file(), "USB 和 SSH 需要本项目的存储保护服务")
         print("将安装", ", ".join(items))
-        if input("确认安装请输入 INSTALL：") != "INSTALL":
+        if a.desktop:
+            need(os.environ.get("PKEXEC_UID")=="1000" and (HERE/"selected").is_file() and not a.only and a.bundle==HERE, "请通过桌面入口授权")
+        elif input("确认安装请输入 INSTALL：") != "INSTALL":
             return
     apply(root, items, a.bundle.resolve(), a.vm)
     print("组件安装完成，下次登录后生效", items)

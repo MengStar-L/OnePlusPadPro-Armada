@@ -1,0 +1,42 @@
+{
+  "python.zip": [
+    "https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip",
+    "91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a"
+  ],
+  "adb.zip": [
+    "https://dl.google.com/android/repository/platform-tools_r36.0.2-win.zip",
+    "b024d4f319d6ad3004de1ba7b96a5c7c5f3512e8b14126308d598b4ab93dcead"
+  ],
+  "git.exe": [
+    "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe",
+    "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391"
+  ],
+  "7zr.exe": [
+    "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
+    "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"
+  ],
+  "7zip.exe": [
+    "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+    "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec"
+  ],
+  "qemu.exe": [
+    "https://qemu.weilnetz.de/w64/qemu-w64-setup-20261218.exe",
+    "43314f79211c787b33cbee2647fd7dadeb95d805643c34613279663177a1e64a"
+  ],
+  "pillow.zip": [
+    "https://files.pythonhosted.org/packages/d7/ed/1b16fb66a37e1b9e41370b93b2c614c7da761a5b2a41dc333f7af4639962/pillow-13.0.0-cp313-cp313-win_amd64.whl",
+    "9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42"
+  ],
+  "zstd.zip": [
+    "https://files.pythonhosted.org/packages/54/b8/28fe13779bc242a9b34a3014eb46c4d5ff475ca2c68dcf9e1959f4b60693/zstandard-0.26.0-cp313-cp313-win_amd64.whl",
+    "48e60b83d172f2f47223d906937d8a82e59c03cee79edea749e2cd90cb679f9d"
+  ],
+  "zig.zip": [
+    "https://files.pythonhosted.org/packages/9d/53/b15661c6f4442c0e1ec1223c17f7a47e5cc108cb171bbdadbc675479582d/ziglang-0.14.1-py3-none-win_amd64.whl",
+    "e4f7e089a44d5ce34181853a90cdb8456e63c6640f5d44b844a117055326c375"
+  ],
+  "go.zip": [
+    "https://dl.google.com/go/go1.25.5.windows-amd64.zip",
+    "ae756cce1cb80c819b4fe01b0353807178f532211b47f72d7fa77949de054ebb"
+  ]
+}

@@ -71,5 +71,8 @@ def bundle(work, cache, items, public=None):
     if "mtp" in items:
         build_mtp(cache, dst)
     (dst / "selected").write_text(" ".join(items))
+    if items:
+        for file in ("launch.py","安装所选工具.desktop"):
+            shutil.copyfile(ROOT/"apps"/file,dst/file)
     shutil.copyfile(ROOT / "LICENSE", dst / "LICENSE")
     return dst

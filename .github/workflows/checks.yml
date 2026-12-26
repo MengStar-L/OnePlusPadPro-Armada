@@ -29,3 +29,19 @@ jobs:
           cd "$RUNNER_TEMP"
           printf 'package main\nconst oldP,oldS,newP,newS="","","",""\n' > stub.go
           go build -o layout layout.go stub.go
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Portable app offline smoke test
+        shell: pwsh
+        run: |
+          python windows/build.py output/Armada-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $dest = Join-Path $env:RUNNER_TEMP 'opd-test'
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          $p = Start-Process -WindowStyle Hidden -FilePath output/Armada-Setup.exe -ArgumentList @('--offline-test', $dest) -PassThru
+          if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'GUI test failed' }

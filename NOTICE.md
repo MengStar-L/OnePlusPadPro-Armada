@@ -25,3 +25,9 @@
 感谢 [TB710FU 双启动说明](https://github.com/lich-wang/tb710fu-hyperos-steamos/blob/5e99ee13df849f592a4594910473f1bbdbd79ee3/docs/dualboot-kshim.md) 和 [kShimC-oneplus-pad2-pro](https://github.com/ZEGEIZI/kShimC-oneplus-pad2-pro) 的公开研究。仅作不同设备引导及屏幕寄存器的参考，不包含这些机型的固件或补丁。
 
 本仓库不分发 ColorOS 镜像、分区备份、个人密钥、Armada 系统分卷、厂商固件、Steam 客户端或游戏。下游如需再分发组合镜像，应分别核对软件、固件、图形、字体等的授权与对应源码要求。本项目的 GPL 许可不覆盖这些独立作品。
+
+## Windows 单文件版
+
+图形助手附带来自 [Python Software Foundation](https://www.python.org/downloads/release/python-3139/) 的 Windows x64 嵌入式 CPython 3.13.9。原始运行库及其 LICENSE.txt 一同封装，适用 [PSF 及随附许可](https://docs.python.org/3.13/license.html)。助手的源码和许可随程序一并打包，也可从本仓库相应发行标签获取。Windows 和 .NET Framework 由用户系统提供。
+
+运行时按所选功能从各上游获取工具并校验 [SHA-256 清单](installer/windows.json)。包含 [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)、[Git for Windows](https://gitforwindows.org/)、[QEMU Windows](https://qemu.weilnetz.de/)、[Go](https://go.dev/dl/)、[Zig](https://ziglang.org/)、[7-Zip](https://www.7-zip.org/)、Pillow 和 python-zstandard。这些第三方工具仍适用各自条款。使用者须同意 [Android SDK 许可](https://developer.android.com/studio/terms) 后才可使用相应工具。构建方法见 [Windows 说明](windows/README.md)。

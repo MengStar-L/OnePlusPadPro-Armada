@@ -58,12 +58,15 @@ def save(dest, data):
 def fetch(f, url, digest):
     if not f.exists():
         f.parent.mkdir(exist_ok=True, parents=True)
-        tmp = f.with_suffix(f.suffix + ".partial")
+        tmp = f.with_suffix(f.suffix + "." + uuid.uuid4().hex + ".partial")
         print("下载并校验", f.name, flush=True)
-        with urllib.request.urlopen(url, timeout=90) as src, tmp.open("xb") as out:
-            shutil.copyfileobj(src, out, 1 << 20)
-        need(sha(tmp) == digest, "下载校验失败 " + str(tmp))
-        tmp.rename(f)
+        try:
+            with urllib.request.urlopen(url, timeout=90) as src, tmp.open("xb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            need(sha(tmp) == digest, "下载校验失败 " + str(tmp))
+            tmp.rename(f)
+        finally:
+            tmp.unlink(missing_ok=True)
     need(sha(checked(f)) == digest, "文件校验失败 " + str(f))
     return f
 

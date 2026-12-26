@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=安装所选工具
+Icon=system-software-install
+Terminal=false
+Exec=/usr/bin/python3 -IB -c "import sys,pathlib,runpy,urllib.parse as u; p=u.urlparse(sys.argv[1]); f=u.unquote(p.path) if p.scheme=='file' else sys.argv[1]; runpy.run_path(str(pathlib.Path(f).with_name('launch.py')),run_name='__main__')" %k

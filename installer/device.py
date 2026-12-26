@@ -8,7 +8,13 @@ BOOT_BYTES = 192 << 20
 PARTITIONS = "boot_a init_boot_a vendor_boot_a dtbo_a vbmeta_a vbmeta_system_a vbmeta_vendor_a abl_a abl_b persist nonmodemst1 nonmodemst2 modem_a modem_b".split()
 
 
+# The GUI supplies a blocking dialog. Command line sessions keep typed confirmation.
+dialog = None
+
 def confirm(message, token):
+    if dialog is not None:
+        need(dialog(message,token), "已取消后续操作")
+        return
     print("\n" + message, flush=True)
     need(input("确认请输入 " + token + "，其他输入停止：").strip() == token, "已取消后续操作")
 

@@ -1,14 +1,21 @@
 # 只装你需要的功能
 
-[返回首页](../README.md) · [准备电脑](../docs/setup.md)
+[返回首页](../README.md) · [下载助手](https://github.com/MengStar-L/OnePlusPadPro-Armada/releases/latest/download/Armada-Setup.exe)
 
-已经在用本项目的 Armada OS？无需重装、切槽或修改引导。打开 Windows 的 `Start.cmd`，选择 **2**，依次回答六个问题。输入 `y` 安装，`n` 跳过，回车采用大写的默认项。
+1. 在 Windows 双击 **Armada-Setup.exe**，选择 **只装小工具**。勾选需要的项目，点 **生成工具包**。
+2. 点 **打开文件夹**。将里面的 **apps** 整个文件夹复制到平板的下载目录。可以通过 U 盘、已有的 SFTP 或局域网传输。不要复制旁边的私钥。
+3. 在 Armada 的文件管理器中打开 **apps → 安装所选工具**，核对列表，确认并授权。保存工作，重新登录或重启进入 Armada 即可。
 
-1. 找到窗口最后一行的 `apps` 文件夹。**只复制这个文件夹**到 Armada 的下载目录。可使用已有的 SFTP、U 盘或局域网传输。
-2. 用 Dolphin 打开复制好的 `apps`，在此处打开终端，执行 `sudo python3 -IB install.py`。
-3. 确认列出的组件正确后按窗口提示确认。保存工作，正常重启进入 Armada。未勾选的工具会保留原状。
+KDE 可能要求先将桌面启动器标记为可信。仅对自己打包且未经他人修改的工具包执行此操作。若系统没有可用的图形授权服务，可在该目录打开终端执行 `sudo python3 -IB install.py`。不勾选的工具会保留原状。
+
+<details>
+<summary>手动打包与单独安装</summary>
+
+命令行版可打开 `Start.cmd` 选择 2。
 
 只装游戏触控时，还可以直接复制仓库里的完整 `apps` 目录，在其中执行 `sudo python3 -IB install.py --only game-touch`。直接复制源码时不含 MTP 二进制或 SSH 公钥，这两项请使用选项 2 打包。
+
+</details>
 
 | 选项 | 使用方法 |
 | --- | --- |
