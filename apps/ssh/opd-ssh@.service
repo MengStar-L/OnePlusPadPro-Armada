@@ -1,0 +1,15 @@
+[Unit]
+Description=OnePlus Pad Pro on-demand SSH and SFTP (%i)
+After=network.target NetworkManager.service firewalld.service sys-kernel-config.mount opd-status.service
+ConditionPathExists=/run/opd-storage-ok
+ConditionPathExists=/etc/opd-ssh/client.pub
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/opd-ssh %i
+ExecStopPost=/usr/local/sbin/opd-ssh cleanup-%i
+RuntimeDirectory=opd-ssh-%i
+RuntimeDirectoryMode=0755
+KillMode=control-group
+TimeoutStopSec=12
+LimitCORE=0

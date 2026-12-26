@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Pad Controls
+Name[zh_CN]=平板控制台
+Type=Application
+Exec=/usr/local/bin/opd-tablet
+Icon=preferences-desktop
+Categories=Settings;System;
+Terminal=false
+StartupNotify=false

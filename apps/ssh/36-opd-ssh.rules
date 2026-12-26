@@ -1,0 +1,8 @@
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        (action.lookup("unit") === "opd-ssh@usb.service" || action.lookup("unit") === "opd-ssh@wifi.service") &&
+        (action.lookup("verb") === "start" || action.lookup("verb") === "stop") &&
+        subject.user === "armada" && subject.active && subject.local) {
+        return polkit.Result.YES;
+    }
+});

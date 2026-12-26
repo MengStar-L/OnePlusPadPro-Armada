@@ -1,0 +1,84 @@
+#!/usr/bin/bash
+# System service only. Keep the host filesystem out of the responder's root.
+set -euo pipefail
+export PATH=/usr/bin:/usr/sbin
+[[ $EUID == 0 ]]
+base=/sys/kernel/config/usb_gadget
+g=$base/opd_mtp
+jail=/var/lib/opd-mtp
+ep=$jail/dev/ffs-mtp
+run=/run/opd-mtp
+child=
+cleanup() {
+    set +e
+    rm -f "$run/ready" "$run/connected"
+    if [[ -e $g/UDC && -n $(cat "$g/UDC") ]]; then echo '' >"$g/UDC"; fi
+    if [[ -n $child ]]; then
+        kill -TERM "$child" 2>/dev/null
+        for i in {1..25}; do kill -0 "$child" 2>/dev/null || break; sleep .1; done
+        kill -KILL "$child" 2>/dev/null
+        wait "$child" 2>/dev/null
+    fi
+    if mountpoint -q "$ep"; then umount "$ep" || return 1; fi
+    if [[ -L $g/configs/c.1/ffs.mtp ]]; then unlink "$g/configs/c.1/ffs.mtp"; fi
+    for p in functions/ffs.mtp configs/c.1/strings/0x409 configs/c.1 strings/0x409 .; do
+        if [[ $p == . ]]; then path=$g; else path=$g/$p; fi
+        if [[ -d $path ]]; then rmdir "$path" || return 1; fi
+    done
+    return 0
+}
+if [[ ${1:-} == cleanup ]]; then cleanup; exit $?; fi
+[[ $# == 0 && -d $run && -f /run/opd-storage-ok && -d $base ]]
+for d in "$jail" "$jail/dev" "$ep"; do
+    [[ -d $d && ! -L $d && $(stat -c %u:%a "$d") == 0:755 ]]
+done
+[[ $(stat -c %u:%g:%a "$jail/files") == 1000:1000:700 && ! -L $jail/files ]]
+# Leave the existing 40-second boot beacon alone.
+for i in {1..48}; do [[ -d $base/opd ]] || break; sleep 1; done
+[[ -z $(ls -A "$base") ]]
+shopt -s nullglob
+devs=(/sys/class/udc/*)
+(( ${#devs[@]} == 1 ))
+udc=${devs[0]}
+mkdir "$g"
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+cd "$g"
+echo 0x1d6b >idVendor
+echo 0x0100 >idProduct
+echo high-speed >max_speed
+mkdir configs/c.1 strings/0x409 configs/c.1/strings/0x409 functions/ffs.mtp
+echo OPDSTEAMMTP1 >strings/0x409/serialnumber
+echo Caihong >strings/0x409/manufacturer
+echo 'OnePlus Pad Pro' >strings/0x409/product
+echo MTP >configs/c.1/strings/0x409/configuration
+echo 250 >configs/c.1/MaxPower
+ln -s functions/ffs.mtp configs/c.1/
+cd /
+mount -t functionfs -o uid=1000,gid=1000,mode=0700,nosuid,nodev,noexec mtp "$ep"
+chroot --userspec=1000:1000 --groups=1000 "$jail" /umtprd -conf /umtprd.conf >/dev/null 2>&1 &
+child=$!
+for i in {1..100}; do
+    kill -0 "$child"
+    [[ $(cat "$g/functions/ffs.mtp/ready") == 1 && -e $ep/ep3 ]] && break
+    sleep .1
+done
+[[ $(cat "$g/functions/ffs.mtp/ready") == 1 && -e $ep/ep3 ]]
+echo "${udc##*/}" >"$g/UDC"
+touch "$run/ready"
+seen=0
+missing=0
+while kill -0 "$child" 2>/dev/null; do
+    state=$(cat "$udc/state")
+    if [[ $state == configured ]]; then
+        if (( seen == 0 )); then touch "$run/connected"; fi
+        seen=1
+        missing=0
+    elif [[ $state == 'not attached' && $seen == 1 ]]; then
+        (( ++missing < 6 )) || break
+    else
+        missing=0
+    fi
+    if (( seen == 0 && SECONDS > 180 )); then break; fi
+    sleep 1
+done

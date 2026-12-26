@@ -1,0 +1,31 @@
+name: Offline checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Installer safety checks
+        run: |
+          python3 -IB flash.py plan
+          python3 -IB -m unittest discover -s tests
+          python3 -IB apps/game-touch/test_service.py
+      - name: Check shell scripts
+        run: |
+          for f in apps/ssh/opd-{debug,ssh} apps/mtp/opd-{mtp,usb-transfer} system/opd-display-session system/*.sh
+          do
+            bash -n "$f"
+          done
+      - name: Cross-compile helper templates without devices
+        run: |
+          export GOARCH=arm64 GOOS=linux CGO_ENABLED=0
+          go build -o "$RUNNER_TEMP/writer" installer/writer.go
+          go build -o "$RUNNER_TEMP/shrink" partition/shrink.go
+          cp partition/layout.go "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          printf 'package main\nconst oldP,oldS,newP,newS="","","",""\n' > stub.go
+          go build -o layout layout.go stub.go

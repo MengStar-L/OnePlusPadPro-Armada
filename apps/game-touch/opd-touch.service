@@ -1,0 +1,17 @@
+[Unit]
+Description=Armada game touch and cursor preferences
+PartOf=gamescope-session-plus@steam.service
+After=gamescope-session-plus@steam.service
+ConditionPathExists=%h/.local/share/opd-touch/opd-touch.py
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B %h/.local/share/opd-touch/opd-touch.py --service
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=7
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=gamescope-session-plus@steam.service

@@ -1,0 +1,217 @@
+"""User-facing Windows wizard. No connected device in plan, apps or build mode."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "installer"))
+from common import *
+import argparse, time
+from device import Device, confirm
+import gpt, actions
+from bundle import choose, bundle, ITEMS
+
+MODES = {
+    "plan": "查看兼容性与安装流程（默认，离线）",
+    "check": "只读检查已连接的 ColorOS",
+    "apps": "单独打包小工具，不接平板",
+    "backup": "只备份关键分区到电脑",
+    "build": "在电脑上构建镜像，不接平板",
+    "install": "已有 64 GiB linux 分区，重装 Armada OS",
+    "partition": "首次分区并安装，缩小 userdata 并修改 GPT【高风险】",
+}
+
+
+def select():
+    print("\n  OnePlus Pad Pro   /   ColorOS + Armada OS\n")
+    for i, title in enumerate(MODES.values()):
+        print(f"  {i}   {title}")
+    choice = input("\n选择编号 [0]：").strip() or "0"
+    need(choice in [str(i) for i in range(len(MODES))], "无效选项")
+    return list(MODES)[int(choice)]
+
+
+def plan():
+    print("仅支持 OPD2404 · 12+256 GB · ColorOS 17.0.0.101(CN01) · 已解锁且 A 槽正常")
+    print("已有分区 → 备份 → 可选工具 → 覆盖 linux → 临时试启动两套系统 → 安装菜单")
+    print("首次分区还将缩小 userdata 并修改 GPT，有永久丢失数据及无法开机的风险。")
+    print("请先阅读 README 和 docs/recovery.md。以下五个文件需要自备，文件名与校验值均须匹配。")
+    for ver, src in [(53, SOURCES), (54, NEW)]:
+        print("任选一整套，构建 #", ver)
+        for name in src:
+            print(" ", name)
+    print("未连接设备，未写入。")
+
+
+def supported(pair, mode):
+    ident = gpt.inspect(pair)
+    if mode == "partition":
+        need(ident is None, "检测到已有分区，禁止再次缩容。请改用已有分区入口。")
+        ident = str(uuid.uuid4())
+        return ident, gpt.prepare(pair, ident)
+    need(
+        mode == "install" and ident,
+        "未识别到支持的 64 GiB linux 分区。已有分区入口不会自动切换到首次分区。",
+    )
+    return ident, pair
+
+
+def verified_backup(work):
+    d = work / "backup"
+    manifest = json.loads(checked(d / "checksums.json").read_text(encoding="utf-8"))
+    for name, digest in manifest.items():
+        need(Path(name).name == name and sha(checked(d / name)) == digest, "备份校验失败 " + name)
+    return manifest
+
+
+def check_current(current, work, ident):
+    if current == STOCK:
+        return
+    # A local R4 can be retained only when its entire unsigned payload matches.
+    with (work / "backup/boot_a.img").open("rb") as f:
+        temp = (work / "temporary.img").read_bytes()
+        need(
+            f.read(len(temp)) == temp and ident.encode() in temp,
+            "现有引导既非匹配原版也非本次同载荷菜单。停止。",
+        )
+
+
+def build_image(work, cache, src, stock, ident, items, pub, old=None, new=None):
+    from extract import extract
+    from pack import pack
+    from boot import build
+    from vm import customize
+
+    for name in ["go", "zig", "openssl", "7z", "qemu-system-x86_64"]:
+        tool(name)
+    apps = bundle(work, cache, items, pub)
+    meta = build(work, cache, src, stock, ident)
+    raw = work / "root.ext4"
+    print("正在解压并校验 Armada OS，文件较大，请等待。", flush=True)
+    extract(src, raw, profile(src))
+    print("正在离线扩容并安装组件，请勿关闭窗口。", flush=True)
+    customize(work, cache, ident, apps, profile(src))
+    arc = work / "armada.opd"
+    info = pack(raw, arc)
+    save(work / "pack.json", info)
+    remote = "/data/local/tmp/opd-" + uuid.uuid4().hex
+    files = actions.helpers(work, remote, info, old, new)
+    save(work / "helpers.json", dict(files=files, path=remote))
+    print("电脑构建完成，设备专属文件请勿分享。")
+    return remote, files, info, meta
+
+
+def execute(a):
+    mode = a.mode or select()
+    if mode == "plan":
+        return plan()
+    if mode == "check":
+        dev = Device()
+        dev.probe()
+        print("原厂 boot_a 匹配" if dev.bootsum() == STOCK else "非基准原厂引导，暂不能直接安装")
+        return
+    base = (a.work or (Path.home() / "OPD-Armada")).resolve()
+    need(not base.is_relative_to(ROOT) and "," not in str(base), "工作目录必须在仓库外，路径不能含逗号")
+    base.mkdir(parents=True, exist_ok=True)
+    work = base / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
+    work.mkdir(mode=0o700)
+    cache = base / "cache"
+    print("本次私有工作目录", work, flush=True)
+    os.environ["ZIG_GLOBAL_CACHE_DIR"] = str(cache / "zig")
+    os.environ["ZIG_LOCAL_CACHE_DIR"] = str(cache / "zig-local")
+    if mode == "apps":
+        dest = bundle(work, cache, choose(), a.public_key)
+        print("仅将此 apps 目录复制到 Armada，进入该目录执行 sudo python3 -IB install.py", dest)
+        return
+    if mode == "backup":
+        dev = Device()
+        dev.backup(work, dev.probe())
+        verified_backup(work)
+        return
+    need(
+        shutil.disk_usage(work).free >= 85 * GIB,
+        "工作盘需要至少 85 GiB 可用空间，请用 --work 指定其他磁盘",
+    )
+    source = a.source.resolve()
+    if profile(source) == NEW and mode != "build":
+        confirm(
+            "检测到第 54 次构建。仅通过电脑离线验证，尚未在平板上实测，存在启动失败风险。",
+            "EXPERIMENTAL 54",
+        )
+    verify_sources(source)
+    old = new = None
+    if mode == "build":
+        need(a.stock and a.partuuid, "离线构建需要 --stock 和 --partuuid，仅填写目标平板的值")
+        stock = a.stock.resolve()
+        ident = linux_id(a.partuuid)
+    else:
+        dev = Device()
+        pair = dev.probe()
+        ident, after = supported(pair, mode)
+        if mode == "partition":
+            old, new = pair, after
+        previous = dev.backup(work, pair)
+        need(verified_backup(work)["boot_a.img"] == previous, "引导备份不匹配")
+        stock = work / "backup/boot_a.img"
+        if previous != STOCK:
+            need(
+                mode == "install" and a.stock,
+                "需要匹配的原厂 boot_a。仅允许原厂或与本工具相同载荷的菜单。",
+            )
+            stock = a.stock.resolve()
+        dev.probe(pair, previous)
+    need(sha(checked(stock)) == STOCK, "原厂引导校验失败，禁止继续")
+    items = choose()
+    print("所选组件", "、".join(ITEMS[k][0] for k in items) or "无")
+    path, files, info, meta = build_image(
+        work, cache, source, stock, ident, items, a.public_key, old, new
+    )
+    if mode == "build":
+        return
+    check_current(previous, work, ident)
+    need(verified_backup(work)["boot_a.img"] == previous, "备份发生变化")
+    if mode == "partition":
+        actions.partition(dev, work, path, old, new, previous, files)
+    elif previous == STOCK:
+        dev.probe(after, previous)
+        confirm(
+            "将先重启到 Bootloader Fastboot，确认能返回 ColorOS，再进行 Linux 安装。", "TEST FASTBOOT"
+        )
+        dev.fastboot(True)
+        dev.fb("reboot")
+        dev.wait_android(after, previous)
+    actions.install_root(dev, work, path, after, previous, info, files, ident)
+    if previous == STOCK:
+        actions.menu(dev, work, after, previous, meta)
+    else:
+        print("已保留相同载荷的引导菜单，无需重刷 boot_a。")
+
+
+def main():
+    p = argparse.ArgumentParser(description="一加平板 Pro · Armada OS 双系统安装助手")
+    p.add_argument("mode", choices=MODES, nargs="?", help="不填时显示菜单")
+    p.add_argument("--source", type=Path, default=ROOT / "inputs", help="五个原始文件所在目录")
+    p.add_argument("--work", type=Path, help="仓库之外的私有目录，默认用户目录下 OPD-Armada")
+    p.add_argument("--stock", type=Path, help="本机原厂 boot_a.img")
+    p.add_argument("--partuuid", help="离线构建目标 linux 的 PARTUUID")
+    p.add_argument("--public-key", type=Path, help="已有 SSH Ed25519 公钥 .pub")
+    try:
+        execute(p.parse_args())
+    except (Exception, KeyboardInterrupt) as e:
+        print(
+            "\n已停止。",
+            type(e).__name__,
+            str(e) if isinstance(e, (ValueError, OSError)) else "请查看上一阶段及工作目录。",
+            file=sys.stderr,
+        )
+        print(
+            "如已开始写入，保留现场，切勿拔线、强制重启或重复执行。参见 docs/recovery.md。",
+            file=sys.stderr,
+        )
+        if isinstance(e, sp.CalledProcessError) and e.stderr:
+            print(e.stderr.decode(errors="replace")[-600:], file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

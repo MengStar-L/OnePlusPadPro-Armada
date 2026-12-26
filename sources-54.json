@@ -1,0 +1,22 @@
+{
+  "caihong-armada-rootfs-7.4.0-g07ea51fc9cd8.ext4.sparse.img.zst.part-00": [
+    1992294400,
+    "91cd66f9c35a52795196bee248555e5ddc9471b2ef4efe698969be7682a487c1"
+  ],
+  "caihong-armada-rootfs-7.4.0-g07ea51fc9cd8.ext4.sparse.img.zst.part-01": [
+    1992294400,
+    "2d5b5af3113c3da3842ebeb5a2a95f1e25c772b1b6d7d199da9cb697734577d7"
+  ],
+  "caihong-armada-rootfs-7.4.0-g07ea51fc9cd8.ext4.sparse.img.zst.part-02": [
+    1992294400,
+    "21d1a2a654cda1f224d929e96f182f5d59eaff197a2f3b9bf6d08607238e5099"
+  ],
+  "caihong-armada-rootfs-7.4.0-g07ea51fc9cd8.ext4.sparse.img.zst.part-03": [
+    142917486,
+    "5e7e64919bf57093997a2c87e4c31d7576d4b6d0afa1fa8efc7fb117ba35dbb6"
+  ],
+  "caihong-boot-linux-7.4.0-g07ea51fc9cd8.img": [
+    47001600,
+    "59ce49592beae4d06b1c9f11945616e6af6ad92a8c41e071ace6abd8fb6aa68a"
+  ]
+}

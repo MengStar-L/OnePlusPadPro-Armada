@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SSH 与文件管理
+Comment=USB 或 Wi-Fi 连接，按需开启 SSH / SFTP
+Exec=/usr/local/bin/opd-debug
+TryExec=/usr/local/bin/opd-debug
+Icon=network-server
+Categories=Network;RemoteAccess;
+Keywords=SSH;SFTP;USB;调试;文件;
+StartupNotify=false
+Terminal=false

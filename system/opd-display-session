@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# One panel cycle per KDE login on the OPD2404. Run as the session user.
+export PATH=/usr/bin:/usr/sbin LC_ALL=C
+set -u
+[[ ${XDG_SESSION_TYPE:-} == wayland ]] || exit 0
+for attempt in 1 2 3; do
+    if timeout 5 kscreen-doctor -o | grep -q 'DSI-1'; then
+        break
+    fi
+    [[ $attempt -lt 3 ]] || exit 0
+    sleep 1
+done
+sleep 4
+power_on() {
+    timeout 5 kscreen-doctor --dpms on && return 0
+    sleep 1
+    timeout 5 kscreen-doctor --dpms on
+}
+trap 'exit 1' INT TERM HUP
+trap power_on EXIT
+timeout 5 kscreen-doctor --dpms off
+sleep 2
+power_on || exit 1
+trap - EXIT

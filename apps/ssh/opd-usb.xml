@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>OPD USB</short>
+  <description>Direct tablet USB connection for DHCP and SSH only.</description>
+  <port port="67" protocol="udp"/>
+  <service name="ssh"/>
+</zone>

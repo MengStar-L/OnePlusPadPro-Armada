@@ -1,0 +1,26 @@
+# Only used by the desktop switch. The listening address and allowed subnet are selected at launch.
+AddressFamily inet
+Port 22
+HostKey /etc/opd-ssh/host_ed25519
+AuthorizedKeysFile /etc/opd-ssh/client.pub
+UsePAM yes
+PubkeyAuthentication yes
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+PermitUserEnvironment no
+PermitUserRC no
+DisableForwarding yes
+PermitTunnel no
+X11Forwarding no
+LoginGraceTime 30
+MaxAuthTries 4
+MaxStartups 4:30:10
+ClientAliveInterval 60
+ClientAliveCountMax 3
+PidFile none
+Subsystem sftp internal-sftp -d /
+Match User root
+    AuthenticationMethods publickey
+    PasswordAuthentication no

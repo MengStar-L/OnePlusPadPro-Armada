@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=USB 文件传输
+Name[en_US]=USB 文件传输 (File Transfer)
+Comment=开启或关闭与电脑共享的 Transfer 文件夹
+Exec=/usr/local/bin/opd-usb-transfer
+TryExec=/usr/local/bin/opd-usb-transfer
+Icon=drive-removable-media-usb
+Categories=Utility;FileTransfer;
+Keywords=USB;MTP;Transfer;传输;共享;
+StartupNotify=false
+Terminal=false

@@ -1,0 +1,9 @@
+// No blanket permission for system services. Explicit action from the local session only.
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") === "opd-mtp.service" &&
+        (action.lookup("verb") === "start" || action.lookup("verb") === "stop") &&
+        subject.user === "armada" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

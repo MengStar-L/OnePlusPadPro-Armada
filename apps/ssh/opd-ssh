@@ -1,0 +1,111 @@
+#!/usr/bin/bash
+# On-demand, independent USB or Wi-Fi listeners. No autostart or routing.
+set -euo pipefail
+export PATH=/usr/bin:/usr/sbin LC_ALL=C
+[[ $EUID == 0 && $# == 1 ]]
+case $1 in usb|wifi|cleanup-usb|cleanup-wifi) ;; *) exit 2;; esac
+mode=${1#cleanup-}
+run=/run/opd-ssh-$mode
+g=/sys/kernel/config/usb_gadget/opd_ssh
+iface=usb0
+stop() {
+    set +e
+    rm -f "$run/address" "$run/fingerprint"
+    [[ $mode == usb ]] || return 0
+    if [[ -e $run/zone ]]; then
+        firewall-cmd --quiet --zone=opd-usb --remove-interface=usb0 2>/dev/null || :
+        rm -f "$run/zone"
+    fi
+    [[ -d $g ]] || return 0
+    if [[ -n $(cat "$g/UDC") ]]; then echo '' >"$g/UDC"; fi
+    if [[ -L $g/configs/c.1/ncm.usb0 ]]; then unlink "$g/configs/c.1/ncm.usb0"; fi
+    for p in configs/c.1 functions/ncm.usb0 strings/0x409; do
+        if [[ -d $g/$p ]]; then rmdir "$g/$p" || return 1; fi
+    done
+    rmdir "$g"
+}
+if [[ $1 == cleanup-* ]]; then stop; exit $?; fi
+[[ -d $run && -f /run/opd-storage-ok ]]
+if [[ ! -s /etc/opd-ssh/host_ed25519 ]]; then
+    (umask 077; ssh-keygen -q -t ed25519 -N '' -f /etc/opd-ssh/host_ed25519 </dev/null)
+fi
+ssh-keygen -lf /etc/opd-ssh/host_ed25519.pub -E sha256 | awk '{print $2}' >"$run/fingerprint"
+chmod 644 "$run/fingerprint"
+if [[ $mode == usb ]]; then
+    for i in {1..48}; do [[ ! -d ${g%/*}/opd ]] && break; sleep 1; done
+    [[ -z $(ls -A "${g%/*}") && ! -e /sys/class/net/usb0 ]]
+    shopt -s nullglob
+    ports=(/sys/class/udc/*)
+    (( ${#ports[@]} == 1 ))
+    [[ -z $(ip -4 route show exact 192.168.234.0/30) ]]
+    mkdir "$g"
+    cd "$g"
+    echo 0x1d6b >idVendor
+    echo 0x0104 >idProduct
+    mkdir strings/0x409 configs/c.1 functions/ncm.usb0
+    echo OPD2404SSH01 >strings/0x409/serialnumber
+    echo Caihong >strings/0x409/manufacturer
+    echo 'OnePlus Pad Pro SSH' >strings/0x409/product
+    echo 02:24:04:53:48:01 >functions/ncm.usb0/dev_addr
+    echo 02:24:04:53:48:02 >functions/ncm.usb0/host_addr
+    ln -s functions/ncm.usb0 configs/c.1/
+    echo "${ports[0]##*/}" >"$g/UDC"
+    for i in {1..40}; do [[ -e /sys/class/net/usb0 ]] && break; sleep .1; done
+    [[ $(cat functions/ncm.usb0/ifname) == usb0 ]]
+    cd /
+    ip link set dev usb0 up
+    ip addr add 192.168.234.1/30 dev usb0
+    if systemctl is-active --quiet firewalld.service; then
+        firewall-cmd --quiet --zone=opd-usb --add-interface=usb0
+        touch "$run/zone"
+    fi
+    # Single client, no DNS or default route offered to the PC.
+    dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --bind-interfaces --interface=usb0 --except-interface=lo \
+       --dhcp-range=192.168.234.2,192.168.234.2,255.255.255.252,1h \
+       --dhcp-option=3 --dhcp-option=6 --dhcp-authoritative --dhcp-leasefile="$run/leases" \
+       --pid-file="$run/dnsmasq.pid" --no-hosts --no-resolv --user=nobody &
+    dhcp=$!
+    sleep .3
+    kill -0 "$dhcp"
+    addr=192.168.234.1
+    subnet=192.168.234.2/32
+else
+    iface=wlan0
+    cidr=$(ip -4 -o addr show dev "$iface" scope global | awk 'NR==1{print $4}')
+    addr=${cidr%/*}
+    subnet=$(python3 -I -c 'import ipaddress,sys
+a=ipaddress.IPv4Interface(sys.argv[1])
+if a.network.prefixlen<8 or not a.ip.is_private or a.ip.is_loopback or a.ip.is_link_local: sys.exit(1)
+print(a.network)' "$cidr")
+    [[ -n $subnet ]]
+fi
+sshd=$(command -v sshd)
+opts=(-f /etc/opd-ssh/sshd_config -o "ListenAddress=$addr" -o "AllowUsers=root@$subnet armada@$subnet")
+"$sshd" -t "${opts[@]}"
+"$sshd" -D -e "${opts[@]}" &
+server=$!
+for i in {1..50}; do
+    kill -0 "$server"
+    if ss -H -lnt4 |awk -v address="$addr:22" '$4==address{matchfound=1}END{exit !matchfound}'; then break;fi
+    sleep .1
+done
+kill -0 "$server"
+ss -H -lnt4 |awk -v address="$addr:22" '$4==address{matchfound=1}END{exit !matchfound}'
+printf '%s\n' "$addr" >"$run/address"
+seen=0
+absent=0
+while kill -0 "$server" 2>/dev/null; do
+    sleep 2
+    if [[ $mode == usb ]]; then
+        kill -0 "$dhcp"
+        if [[ $(cat "${ports[0]}/state") == configured ]]; then
+            seen=1
+            absent=0
+        elif [[ $(cat "${ports[0]}/state") == 'not attached' && $seen == 1 ]]; then
+            (( ++absent < 4 )) || break
+        fi
+        if (( seen == 0 && SECONDS > 180 ));then break;fi
+    else
+        [[ $(ip -4 -o addr show dev "$iface" scope global | awk 'NR==1{print $4}') == "$cidr" ]] || break
+    fi
+done

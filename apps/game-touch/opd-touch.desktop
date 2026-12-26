@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=游戏触控
+Name[en_US]=游戏触控
+GenericName=Game Touch
+Comment=设置 Steam 游戏模式的触摸点击与光标显示
+Exec=/usr/bin/python3 -I -B /var/home/armada/.local/share/opd-touch/opd-touch.py
+Icon=input-touchscreen
+Categories=Game;
+Keywords=触控;触屏;鼠标;光标;Steam;Gamescope;
+Terminal=false
+StartupNotify=true

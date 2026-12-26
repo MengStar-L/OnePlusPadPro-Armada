@@ -1,0 +1,439 @@
+#!/usr/bin/python3 -I
+"""Touch controls for a Plasma session on the OPD2404. No remote interface."""
+import os, sys, subprocess as sp, time, threading, re, resource, fcntl
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+import gi
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk, Gdk, GLib
+from pathlib import Path
+
+TEST = "--selftest" in sys.argv
+os.umask(0o077)
+resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+DBusGMainLoop(set_as_default=True)
+NM="org.freedesktop.NetworkManager"
+ROOT="/org/freedesktop/NetworkManager"
+BLUE="org.bluez"
+DEVICE=BLUE+".Device1"
+ADAPTER=BLUE+".Adapter1"
+AGENT=BLUE+".Agent1"
+PROPS="org.freedesktop.DBus.Properties"
+DIR=Path.home()/".local/state/caihong"
+DIR.mkdir(parents=True,exist_ok=True)
+LOG=DIR/"pad-test.log"
+if not TEST:
+    if os.getuid()!=1000: sys.exit(1)
+    if sys.argv[1:]==["--welcome"]:
+        try: (DIR/"pad-welcome").unlink()
+        except FileNotFoundError: sys.exit(0)
+        time.sleep(12)
+    lock=open(Path(os.environ["XDG_RUNTIME_DIR"])/"opd-test.lock","w")
+    try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError: sys.exit(0)
+    bus=dbus.SystemBus()
+    def obj(service,path): return bus.get_object(service,path,introspect=False)
+    def iface(service,path,kind): return dbus.Interface(obj(service,path),kind)
+    def props(service,path): return iface(service,path,PROPS)
+    net=iface(NM,ROOT,NM)
+    bt=iface(BLUE,"/","org.freedesktop.DBus.ObjectManager")
+def note(event,*values):
+    # Only fixed labels, numeric values and booleans are allowed.
+    assert re.fullmatch("[a-z_]+",event) and all(isinstance(x,(int,bool)) for x in values)
+    with LOG.open("a",encoding="ascii") as f:
+        print(int(time.monotonic()),event,*map(int,values),file=f)
+def call(*cmd,wait=6):
+    try:
+        p=sp.run(cmd,capture_output=True,text=True,errors="replace",timeout=wait,env=dict(os.environ,LC_ALL="C"))
+        return p.returncode,p.stdout.strip()
+    except (OSError,sp.TimeoutExpired):return 124,""
+def task(fn):
+    threading.Thread(target=fn,daemon=True).start()
+def error_text(e):
+    if isinstance(e,dbus.DBusException):
+        return (e.get_dbus_name() or "DBus").rsplit(".",1)[-1]
+    return type(e).__name__
+def button(text,fn,style=None):
+    b=Gtk.Button(label=text,use_underline=False)
+    if style:b.get_style_context().add_class(style)
+    b.connect("clicked",lambda *_:fn())
+    return b
+def box(vertical=False,space=10):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,spacing=space)
+def add(b,w,grow=False):
+    b.pack_start(w,grow,grow,0)
+    return w
+def label(s):
+    l=Gtk.Label(label=s,xalign=0)
+    l.set_line_wrap(True)
+    return l
+def dialog(title):
+    d=Gtk.Dialog(title=title,transient_for=win,modal=True,destroy_with_parent=True)
+    d.set_border_width(14)
+    d.get_content_area().set_spacing(10)
+    return d
+YES=Gtk.ResponseType.OK
+def confirm(title,text,ok):
+    d=dialog(title)
+    add(d.get_content_area(),label(text))
+    d.add_button("取消",Gtk.ResponseType.CANCEL)
+    d.add_button(ok,YES)
+    d.show_all()
+    choice=d.run()
+    d.destroy()
+    return choice==YES
+def choose(title,rows):
+    d=dialog(title)
+    d.set_default_size(580,400)
+    s=add(d.get_content_area(),Gtk.ScrolledWindow(),True)
+    items=box(True,5)
+    s.add(items)
+    selected=[]
+    def pick(item):
+        selected.append(item)
+        d.response(YES)
+    for text,item in rows:add(items,button(text,lambda item=item:pick(item)))
+    d.add_button("取消",Gtk.ResponseType.CANCEL)
+    d.show_all()
+    d.run()
+    d.destroy()
+    return selected[0] if selected else None
+
+def keyboard(name):
+    d=dialog("连接 Wi-Fi")
+    area=d.get_content_area()
+    add(area,label("网络    "+name))
+    field=add(area,Gtk.Entry())
+    field.set_visibility(False)
+    field.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+    field.set_max_length(64)
+    field.set_placeholder_text("在本机输入无线密码")
+    field.set_activates_default(True)
+    opts=add(area,box())
+    show=add(opts,Gtk.CheckButton(label="显示密码"))
+    show.connect("toggled",lambda x:field.set_visibility(x.get_active()))
+    save=add(opts,Gtk.CheckButton(label="让系统记住此网络"))
+    add(area,label("不勾选时仅本次启动可用。密码不会写入测试日志。"))
+    grid=add(area,box(True,4))
+    keys=[]
+    def press(s):
+        if s=="⌫":field.set_text(field.get_text()[:-1])
+        else:field.set_text(field.get_text()+s)
+        field.set_position(-1)
+    def switch(group):
+        banks=[["1234567890","qwertyuiop","asdfghjkl.","zxcvbnm-_@"],
+               ["1234567890","QWERTYUIOP","ASDFGHJKL.","ZXCVBNM-_@"],
+               ["!@#$%^&*()","-_=+[]{}|"+chr(92),";:'\".,<>/?","~`01234567"]]
+        for row,chars in zip(keys,banks[group]):
+            for key,c in zip(row,chars):key.set_label(c)
+    for i in range(4):
+        line=add(grid,box(False,4))
+        line.set_homogeneous(True)
+        row=[]
+        for j in range(10):
+            key=Gtk.Button(label="0",use_underline=False)
+            key.connect("clicked",lambda k:press(k.get_label()))
+            add(line,key,True)
+            row.append(key)
+        keys.append(row)
+    actions=add(grid,box(False,4))
+    for i,text in enumerate(["abc","ABC","符号"]):add(actions,button(text,lambda i=i:switch(i)),True)
+    add(actions,button("空格",lambda:press(" ")),True)
+    add(actions,button("⌫",lambda:press("⌫")),True)
+    switch(0)
+    d.add_button("取消",Gtk.ResponseType.CANCEL)
+    d.add_button("连接",YES)
+    d.set_default_response(YES)
+    d.show_all()
+    field.grab_focus()
+    if TEST:
+        switch(2)
+        GLib.idle_add(lambda:d.response(Gtk.ResponseType.CANCEL))
+    result=(field.get_text(),save.get_active()) if d.run()==YES else (None,False)
+    field.set_text("")
+    d.destroy()
+    return result
+
+def wifi_request(ssid,key,save,method):
+    cfg={"connection":{"type":"802-11-wireless","id":ssid.decode("utf8","replace"),
+                       "autoconnect":dbus.Boolean(save)},
+         "802-11-wireless":{"ssid":dbus.ByteArray(ssid),"mode":"infrastructure"}}
+    if method:cfg["802-11-wireless-security"]={"key-mgmt":method,"psk":key}
+    return dbus.Dictionary(cfg,signature="sa{sv}"),dbus.Dictionary({"persist":"disk" if save else "memory"},signature="sv")
+def wlan():
+    return net.GetDeviceByIpIface("wlan0",signature="s")
+def wifi_status():
+    try:
+        state=int(props(NM,wlan()).Get(NM+".Device","State",signature="ss"))
+        if state!=panel.lastwifi:
+            note("wifi_state",state)
+            panel.lastwifi=state
+            wifi.set_text({20:"无线网卡暂不可用",30:"未连接",60:"需要密码",100:"无线网络已连接",120:"连接失败，请重试"}.get(state,"正在连接…"))
+            if state==100:task(online)
+    except Exception:
+        wifi.set_text("无线网卡尚未就绪")
+    return True
+def online():
+    rc,code=call("curl","-sS","--max-time","8","-o","/dev/null","-w","%{http_code}","-I","https://store.steampowered.com/",wait=10)
+    http=int(code) if code.isdigit() else 0
+    sync=call("timedatectl","show","-p","NTPSynchronized","--value")[1]=="yes"
+    note("steam_https",rc,http,sync)
+    if panel.lastwifi==100:
+        GLib.idle_add(wifi.set_text,"已联网 · Steam 网站响应 "+str(http) if http and not rc else "Wi-Fi 已连 · Steam 网站暂未连通 ("+str(rc)+")")
+        if not http and not panel.retested:
+            panel.retested=True
+            time.sleep(15)
+            if panel.lastwifi==100:online()
+def scan_wifi(open_list=True):
+    try:
+        dev=wlan()
+        prop=props(NM,ROOT)
+        if not prop.Get(NM,"WirelessEnabled",signature="ss"):
+            if not open_list:return
+            prop.Set(NM,"WirelessEnabled",dbus.Boolean(True),signature="ssv")
+        if open_list:wifi.set_text("正在扫描附近的 Wi-Fi…")
+        try: iface(NM,dev,NM+".Device.Wireless").RequestScan(dbus.Dictionary({},signature="sv"),signature="a{sv}")
+        except dbus.DBusException: pass
+        GLib.timeout_add_seconds(4,wifi_list,dev,open_list)
+    except Exception as e:
+        wifi.set_text("扫描失败 · "+error_text(e));note("wifi_error")
+def wifi_list(dev,interactive):
+    try:
+        aps=iface(NM,dev,NM+".Device.Wireless").GetAllAccessPoints()
+        seen={}
+        for path in aps:
+            try:info=props(NM,path).GetAll(NM+".AccessPoint",signature="s",byte_arrays=True)
+            except dbus.DBusException:continue
+            ssid=bytes(info["Ssid"])
+            if not ssid:continue
+            f=int(info["WpaFlags"])|int(info["RsnFlags"])
+            method="wpa-psk" if f&0x100 else ("sae" if f&0x400 else ("unknown" if f or int(info["Flags"])&1 else ""))
+            strength=int(info["Strength"])
+            if ssid not in seen or strength>seen[ssid][0]:seen[ssid]=(strength,path,method)
+        note("wifi_seen",len(seen))
+        if not interactive:return
+        wifi.set_text("找到 "+str(len(seen))+" 个网络")
+        if not seen:return
+        rows=[]
+        for s,(n,path,method) in sorted(seen.items(),key=lambda x:-x[1][0]):
+            name=s.decode("utf8","replace")
+            rows.append((name+"      "+str(n)+"%  "+("开放" if not method else ""), (s,path,method,name)))
+        row=choose("选择自己的无线网络",rows)
+        if not row:return
+        s,path,method,name=row
+        if method=="unknown":wifi.set_text("请用系统设置连接企业网络或其他认证方式");return
+        if method:
+            key,save=keyboard(name)
+            if key is None:return
+            if not 8<=len(key.encode())<=63 and not re.fullmatch("[0-9a-fA-F]{64}",key):
+                wifi.set_text("请检查密码长度");return
+        else:
+            if not confirm("开放网络","确认连接你自己的开放网络 "+name+"？","连接"):return
+            key,save="",False
+        cfg,options=wifi_request(s,key,save,method)
+        wifi.set_text("正在连接…")
+        net.AddAndActivateConnection2(cfg,dev,path,options,signature="a{sa{sv}}ooa{sv}",timeout=10)
+        panel.lastwifi=-1
+        note("wifi_requested")
+    except Exception as e:
+        wifi.set_text("连接失败 · "+error_text(e));note("wifi_error")
+class Reject(dbus.DBusException):
+    _dbus_error_name="org.bluez.Error.Rejected"
+
+class PairAgent(dbus.service.Object):
+    target=None
+    def check(self,device):
+        if self.target!=device:raise Reject()
+    @dbus.service.method(AGENT,in_signature="",out_signature="")
+    def Release(self):
+        self.target=None
+    @dbus.service.method(AGENT,in_signature="",out_signature="")
+    def Cancel(self):
+        self.target=None
+        bluetooth.set_text("已取消配对")
+    @dbus.service.method(AGENT,in_signature="ouq",out_signature="")
+    def DisplayPasskey(self,device,key,entered):
+        self.check(device)
+        bluetooth.set_text("请在蓝牙键盘输入 %06d 并回车  (%d/6)"%(key,entered))
+    @dbus.service.method(AGENT,in_signature="os",out_signature="")
+    def DisplayPinCode(self,device,code):
+        self.check(device)
+        bluetooth.set_text("请在蓝牙键盘输入 "+str(code)+" 并回车")
+    @dbus.service.method(AGENT,in_signature="ou",out_signature="")
+    def RequestConfirmation(self,device,key):
+        self.check(device)
+        if not confirm("蓝牙配对","请核对双方的代码  %06d"%key,"一致，继续"):raise Reject()
+    @dbus.service.method(AGENT,in_signature="o",out_signature="")
+    def RequestAuthorization(self,device):
+        self.check(device)
+        if not confirm("蓝牙配对","所选设备请求配对，确认继续？","配对"):raise Reject()
+    @dbus.service.method(AGENT,in_signature="os",out_signature="")
+    def AuthorizeService(self,device,uuid):
+        self.check(device)
+        if not confirm("蓝牙服务","允许所选设备连接？","允许"):raise Reject()
+
+def bt_failure(e):
+    if panel.agent:panel.agent.target=None
+    bluetooth.set_text("蓝牙操作失败 · "+error_text(e))
+    note("bt_error")
+def bt_status(path):
+    try:
+        connected=bool(props(BLUE,path).Get(DEVICE,"Connected",signature="ss"))
+        paired=bool(props(BLUE,path).Get(DEVICE,"Paired",signature="ss"))
+        note("bt_result",paired,connected)
+        bluetooth.set_text("蓝牙已连接，请试按按键" if connected else "设备未连上，请重新扫描")
+    except Exception as e:bt_failure(e)
+    if panel.agent:panel.agent.target=None
+def bt_connect(path):
+    try:
+        if props(BLUE,path).Get(DEVICE,"Connected",signature="ss"):
+            return bt_status(path)
+        iface(BLUE,path,DEVICE).Connect(reply_handler=lambda:bt_status(path),
+            error_handler=lambda e:bt_status(path),timeout=24)
+    except Exception as e:bt_failure(e)
+def bt_pair(path,name,paired):
+    if not confirm("蓝牙设备","请确认这是你的设备\n"+name,"连接" if paired else "配对并连接"):return
+    if not panel.agent:
+        pathA="/org/opd/PadAgent"
+        ag=PairAgent(bus,pathA)
+        try:iface(BLUE,"/org/bluez",BLUE+".AgentManager1").RegisterAgent(pathA,"DisplayYesNo",signature="os")
+        except Exception:
+            ag.remove_from_connection()
+            raise
+        panel.agent=ag
+    panel.agent.target=path
+    bluetooth.set_text("正在配对，请看提示…")
+    if paired:bt_connect(path);return
+    iface(BLUE,path,DEVICE).Pair(reply_handler=lambda:bt_connect(path),error_handler=bt_failure,timeout=65)
+def bt_finish(path,interactive):
+    try:
+        try:iface(BLUE,path,ADAPTER).StopDiscovery()
+        except dbus.DBusException:pass
+        panel.scanning=False
+        seen=[]
+        count=0
+        for device,ifaces in bt.GetManagedObjects().items():
+            if DEVICE not in ifaces:continue
+            inf=ifaces[DEVICE]
+            if not (inf.get("Paired") or inf.get("Connected") or "RSSI" in inf):continue
+            count+=1
+            name=str(inf.get("Name") or inf.get("Alias") or "未命名")[:48]
+            suffix=str(inf.get("Address",""))[-5:]
+            paired=bool(inf.get("Paired"))
+            key=(int(paired),int("input" in str(inf.get("Icon",""))),int("Name" in inf),int(inf.get("RSSI",-127)))
+            seen.append((key,name+"    "+suffix+("  已配对" if paired else ""),(device,name,paired)))
+        note("bt_seen",count)
+        bluetooth.set_text("已找到 "+str(count)+" 个设备，点「扫描与配对」可连接")
+        if interactive and seen:
+            row=choose("选择你的键盘或手柄",[(x,y) for _,x,y in sorted(seen,key=lambda r:r[0],reverse=True)])
+            if row:bt_pair(*row)
+    except Exception as e:bt_failure(e)
+def scan_bt(interactive=True):
+    if panel.scanning:
+        bluetooth.set_text("扫描中，请稍候…");return
+    try:
+        path=next(p for p,v in bt.GetManagedObjects().items() if ADAPTER in v)
+        power=bool(props(BLUE,path).Get(ADAPTER,"Powered",signature="ss"))
+        note("bt_controller",power)
+        if not power:
+            if not interactive:bluetooth.set_text("蓝牙已关闭，点「扫描与配对」开启");return
+            props(BLUE,path).Set(ADAPTER,"Powered",dbus.Boolean(True),signature="ssv")
+        iface(BLUE,path,ADAPTER).StartDiscovery()
+        panel.scanning=True
+        bluetooth.set_text("扫描中，请让手柄或键盘进入配对模式…")
+        GLib.timeout_add_seconds(9,bt_finish,path,interactive)
+    except Exception as e:bt_failure(e)
+
+def audio_probe():
+    rc,sink=call("pactl","get-default-sink")
+    cards=call("aplay","-l")[1]
+    rc2,sinks=call("pactl","list","short","sinks")
+    muted="yes" in call("pactl","get-sink-mute","@DEFAULT_SINK@")[1]
+    data=call("pactl","list","cards")[1]
+    note("profile","Active Profile: HiFi" in data,"Speaker" in data,"MultiMedia2" in data)
+    note("audio_devices","SM8650" in cards or "sm8650" in cards,"alsa_output." in sinks,rc==0,"auto_null" in sink,muted)
+    msg="音频未就绪" if rc or "auto_null" in sink else ("本机音频输出已就绪" if "alsa_output" in sink else "请检查当前默认输出")
+    GLib.idle_add(audio.set_text,"已静音，请先调节音量" if muted else msg)
+def tones():
+    GLib.idle_add(audio.set_text,"正在播放左声道、右声道…")
+    ok=[]
+    for ch in ("Left","Right"):
+        p=sp.Popen(["paplay","--volume=30000","/usr/share/sounds/alsa/Front_"+ch+".wav"],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+        time.sleep(.23)
+        status=Path("/proc/asound/card0/pcm1p/sub0/status")
+        try:active="RUNNING" in status.read_text()
+        except OSError:active=False
+        try:r=p.wait(timeout=7)
+        except sp.TimeoutExpired:p.kill();p.wait();r=124
+        note("audio_"+ch.lower(),r,active)
+        ok.append(not r)
+        time.sleep(.5)
+    GLib.idle_add(audio.set_text,"播放结束，请确认能否听见两次提示音" if all(ok) else "播放失败，请检查系统音量和输出设备")
+    GLib.idle_add(audio_btn.set_sensitive,True)
+def play():
+    audio_btn.set_sensitive(False)
+    task(tones)
+
+def state():
+    gpu=call("vulkaninfo","--summary",wait=12)[1].lower()
+    note("gpu", "adreno" in gpu or "turnip" in gpu or "fd730" in gpu or "fd750" in gpu, "llvmpipe" in gpu)
+    flags=call("kscreen-doctor","-o")[1]
+    note("panel_hz","3000x2120@120.00" in flags and bool(re.search(r"3000x2120@120[.]00[!]*[*]",flags)))
+    audio_probe()
+
+class Panel:
+    lastwifi=-1
+    lastprocess=(False,False,False)
+    scanning=False
+    agent=None
+    retested=False
+panel=Panel()
+win=Gtk.Window(title="平板控制台")
+win.set_default_size(780,510)
+if not TEST:win.connect("destroy",Gtk.main_quit)
+style=Gtk.CssProvider()
+style.load_from_data(b"""
+window {font-size:16px;} button {min-height:36px; padding:4px 12px; border-radius:8px;}
+entry {min-height:38px;} .title {font-size:24px;font-weight:700;}
+.card {padding:12px; border:1px solid alpha(currentColor,0.18);border-radius:12px;}
+.section {font-size:18px;font-weight:600;}
+""")
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+main=box(True,12)
+main.set_border_width(20)
+win.add(main)
+head=add(main,box())
+add(head,label("一加平板 Pro   /   Armada OS")).get_style_context().add_class("title")
+add(head,label(""),True)
+add(head,button("关闭面板",lambda:win.close()))
+def row(title,hint,cap,fn):
+    r=add(main,box(),True)
+    r.get_style_context().add_class("card")
+    content=add(r,box(True,4),True)
+    add(content,label(title)).get_style_context().add_class("section")
+    msg=add(content,label(hint))
+    c=add(r,button(cap,fn))
+    c.set_size_request(166,-1)
+    return msg,c
+wifi,_=row("Wi-Fi","正在读取无线网卡…","选择网络",scan_wifi)
+bluetooth,_=row("蓝牙","正在检查控制器…","扫描与配对",scan_bt)
+audio,audio_btn=row("声音","请适当调低音量，取下耳机再测试","播放左右声道",play)
+add(main,label("可从应用菜单重新打开「平板控制台」。仅在本机操作，不需要发送密码。"))
+win.show_all()
+if TEST:
+    try:
+        assert keyboard("Test")== (None,False)
+        test,opts=wifi_request(b"sample","dummy_input",False,"wpa-psk")
+        from dbus.lowlevel import MethodCallMessage
+        m=MethodCallMessage(NM,ROOT,NM,"AddAndActivateConnection2")
+        m.append(test,"/dev","/ap",opts,signature="a{sa{sv}}ooa{sv}")
+        print("PANEL_OK",flush=True)
+    finally:win.destroy()
+else:
+    note("open")
+    wifi_status()
+    GLib.timeout_add_seconds(3,wifi_status)
+    GLib.timeout_add_seconds(2,scan_wifi,False)
+    GLib.timeout_add_seconds(3,scan_bt,False)
+    task(state)
+    Gtk.main()

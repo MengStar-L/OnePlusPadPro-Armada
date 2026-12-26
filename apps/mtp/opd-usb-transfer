@@ -1,0 +1,54 @@
+#!/usr/bin/bash
+# Interactive, no autostart or tray icon.
+set -u
+export PATH=/usr/bin:/bin
+[[ $EUID == 1000 && -n ${WAYLAND_DISPLAY:-} ]] || exit 1
+unit=opd-mtp.service
+share=/var/lib/opd-mtp/files
+title="USB 文件传输"
+message() { kdialog --title "$title" --msgbox "$1"; }
+failure() { kdialog --title "$title" --sorry "$1"; exit 1; }
+action() { systemctl --no-ask-password "$1" "$unit"; }
+if systemctl is-active --quiet "$unit"; then
+    toggle="关闭共享"
+    verb=stop
+    state="正在等待 USB 连接"
+    [[ ! -e /run/opd-mtp/connected ]] || state="已连接电脑"
+    detail="只共享 Transfer 文件夹。请等复制完成后再关闭。"
+else
+    toggle="开启共享"
+    verb=start
+    state="共享已关闭"
+    detail="开启后，电脑可以读写和删除 Transfer 里的文件。请只连接信任的电脑。"
+    if [[ -d /sys/kernel/config/usb_gadget/opd ]] || systemctl is-active --quiet opd-status.service; then
+        detail="$detail
+开机检测尚未结束，开启可能需要等待约 25 秒。"
+    fi
+fi
+choice=0
+kdialog --title "$title" --yesnocancel "$state
+
+$detail" --yes-label "$toggle" --no-label "打开文件夹" --cancel-label "取消" || choice=$?
+case $choice in
+  0) ;;
+  1) exec dolphin "$share" ;;
+  *) exit 0 ;;
+esac
+if [[ $verb == start ]] && systemctl is-active --quiet opd-ssh@usb.service; then failure "请先关闭 USB 调试。"; fi
+if ! action "$verb"; then failure "无法切换 USB 共享。请确认已在本机 KDE 桌面登录，稍后重试。"; fi
+if [[ $verb == stop ]]; then
+    message "共享已关闭。文件保留在 Transfer 文件夹中。"
+    exit 0
+fi
+for i in {1..120}; do
+    if [[ -e /run/opd-mtp/ready ]]; then
+        message "共享已开启。在电脑的「此电脑」里打开 OnePlus Pad Pro → Transfer。
+
+再次点桌面图标即可打开文件夹或关闭共享。连接后拔线约 6 秒自动关闭，未连接时约 3 分钟后关闭。"
+        exec dolphin "$share"
+    fi
+    systemctl is-active --quiet "$unit" || break
+    sleep .5
+done
+action stop >/dev/null 2>&1 || :
+failure "USB 传输服务未能就绪。请确认数据线已连接，等待开机完成后再试。"

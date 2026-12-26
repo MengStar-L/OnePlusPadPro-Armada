@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=OnePlus Pad Pro display
+Exec=/usr/local/bin/opd-display-session
+OnlyShowIn=KDE;
