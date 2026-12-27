@@ -46,28 +46,65 @@ class Assistant {
         }
         return "";
     }
-    void Pick(string root){
-        source=root;
+    static string FindSource(string root){
         if(root!="")foreach(string suffix in new[]{"","inputs","ci53","ci54",@"offline\images\ci53",@"offline\images\ci54"}){
             string path=IOPath.Combine(root,suffix);
-            if(Detect(path)!=""){source=path; break;}
+            if(Detect(path)!="")return path;
         }
-        string ver=Detect(source);
-        X("Source").Text=source=="" ? "自动下载  ·  Armada OS v0.2（Linux 7.3 实验版）" : source;
-        U("Auto").Visibility=source==""?Visibility.Collapsed:Visibility.Visible;
-        U("GetImage").Visibility=source==""?Visibility.Visible:Visibility.Collapsed;
-        T("Found").Text=source==""?"来自上游 GitHub Release，约 5.23 GiB，支持断点续传。尚未实机验证。":
-            ver==""?"文件不全，请选择完整的一套文件或切回自动下载。":ver+"　·　安装前将校验本地文件。";
-        T("Found").Foreground=Color(ver.StartsWith("#53")?"#087759":"#7F4A13");
+        return root;
+    }
+    bool Local {get{return ((RadioButton)U("Local")).IsChecked==true;}}
+    string Cache {get{return IOPath.Combine(work,@"images\caihong-v0.2");}}
+    void Pick(string root){
+        source=FindSource(root);
+        ((RadioButton)U(source==""?"Auto":"Local")).IsChecked=true;
+        Location();
     }
     void Location(){
-        var d=new DriveInfo(IOPath.GetPathRoot(work));
-        X("Work").Text=work+"   ·   可用 "+(d.AvailableFreeSpace>>30)+" GiB";
-        X("Work").ToolTip=work;
+        bool local=Local;
+        string ver=Detect(source);
+        bool tested=ver.StartsWith("#53"), older=ver.StartsWith("v0.2");
+        bool cached=Detect(Cache).StartsWith("v0.2");
+        T("Version").Text=tested?"Linux 7.4 · 已通过实机启动测试":
+            ver!=""?(older?"Linux 7.3":"Linux 7.4")+" 实验版 · 尚未实机验证":
+            source==""?"已有安装包，选择文件夹":"未找到完整的安装包";
+        T("Version").ToolTip=ver==""?null:ver;
+        T("Version").Foreground=Color(tested?"#087759":source==""?"#52657F":"#915311");
+        U("GetImage").Visibility=local?Visibility.Collapsed:Visibility.Visible;
+        U("Browse").Visibility=local?Visibility.Visible:Visibility.Collapsed;
+        B("Browse").Content=source==""?"选择文件夹":"更换安装包";
+        B("GetImage").Content=cached?"检查下载文件":"仅下载到电脑";
+        B("GetImage").ToolTip=cached?"检查已下载的文件，缺失时补下，不连接平板":"不连接平板，只下载并校验系统文件";
+        T("Found").Foreground=Color(local && source!="" && ver==""?"#AB3819":"#243956");
+        if(local){
+            T("Found").Text=ver!=""?"已找到 "+(older?"4":"5")+" 个文件，无需重新下载系统。":
+                source==""?"请选择存放系统安装包的文件夹。":"文件不全或版本不支持，请更换文件夹。";
+            T("Source").Text=source==""?"把全部分卷和启动文件放在一起，无需手动合并。":"安装包位置　"+source;
+            T("Source").ToolTip=source==""?null:source;
+        }else{
+            T("Found").Text=cached?"已找到下载的安装包，安装前会重新校验。":"安装时自动下载约 5.23 GiB，无需提前准备。";
+            T("Source").Text=cached?Cache:"断网后可以续传。仅下载时无需连接平板。";
+            T("Source").ToolTip=Cache;
+        }
+        T("WorkLabel").Text=apps?"工具包保存位置":local?"电脑上的备份和临时文件":"电脑上的安装包和备份";
+        T("Work").Text=work;
+        T("Work").ToolTip=work;
+        int required=local||cached?90:96;
+        try{
+            var d=new DriveInfo(IOPath.GetPathRoot(work));
+            long free=d.AvailableFreeSpace>>30;
+            bool low=!apps && free<required;
+            T("Space").Text=d.Name.Substring(0,1)+" 盘可用 "+free+" GiB"+
+                (apps?"":" · 建议预留 "+required+" GiB")+(low?"，建议换盘":"");
+            T("Space").Foreground=Color(low?"#AB3819":"#52657F");
+        }catch(IOException){
+            T("Space").Text="无法读取磁盘，请更改位置";
+            T("Space").Foreground=Color("#AB3819");
+        }
     }
     void Browse(bool image){
         using(var dialog=new Forms.FolderBrowserDialog()){
-            dialog.Description=image?"请选择包含全部系统分卷和启动文件的文件夹":"选择本地磁盘上的保存位置，助手会新建 OPD-Armada 文件夹";
+            dialog.Description=image?"请选择存放 Armada OS 系统分卷和启动文件的文件夹":"选择本地磁盘上的保存位置，助手会新建 OPD-Armada 文件夹";
             dialog.ShowNewFolderButton=!image;
             if(dialog.ShowDialog()!=Forms.DialogResult.OK)return;
             if(image)Pick(dialog.SelectedPath);
@@ -82,6 +119,7 @@ class Assistant {
     }
     void Tab(bool tools){
         apps=tools;
+        Location();
         U("SystemPanel").Visibility=U("Helpers").Visibility=apps?Visibility.Collapsed:Visibility.Visible;
         foreach(string s in new[]{"SystemTab","AppsTab"}){
             bool active=(s=="AppsTab")==apps;
@@ -89,8 +127,9 @@ class Assistant {
             B(s).Foreground=Color(active?"White":"#465876");
         }
         B("Start").Content=apps?"生成工具包":"检查并继续";
-        T("Hint").Text=apps?"无需连接平板或重装系统。选择工具，生成后将 apps 文件夹复制到 Armada。":"请先备份个人资料，连接已解锁、已 root 的平板，在 ColorOS 开启 USB 调试。首次分区和覆盖系统有丢失数据或无法开机的风险，写入前会再次确认。";
-        T("Status").Text=apps?"常用三项可以离线打包。":"含自动下载请预留 96 GiB。助手会自动备份，并按需联网准备工具。";
+        T("Status").Foreground=Color("#37516C");
+        T("Hint").Text=apps?"无需连接平板或重装系统。选择工具，生成后将 apps 文件夹复制到 Armada。":"请先备份个人资料，在已解锁、已 root 的 ColorOS 中开启 USB 调试。分区、重装或写入引导可能导致数据丢失或无法开机。";
+        T("Status").Text=apps?"常用三项可以离线打包。":"连接平板后，点「检查并继续」。写入前会单独确认。";
         U("Open").Visibility=Visibility.Collapsed;
     }
 
@@ -173,13 +212,14 @@ class Assistant {
     void Start(string mode){
         if(busy)return;
         var items=Keys.Where((name,i)=>C(Boxes[i]).IsChecked==true).ToArray();
-        if(mode=="auto" && source!="" && Detect(source)==""){
-            T("Status").Text="文件不全，请重新选择文件夹或切回自动下载。";return;
+        if(mode=="auto" && Local && Detect(source)==""){
+            if(source=="")Browse(true);
+            if(Detect(source)==""){Location();return;}
         }
         if(mode=="apps" && items.Length==0){MessageBox.Show(w,"请至少选一个工具。");return;}
         if((mode=="apps"||mode=="auto") && items.Contains("ssh") &&
             MessageBox.Show(w,"将为电脑生成能以 root 登录平板的无口令私钥，请勿共享工作目录。确认启用这个选项？","SSH 调试",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-        string cfg=Json.Serialize(new{mode=mode,items=items,work=work,source=source});
+        string cfg=Json.Serialize(new{mode=mode,items=items,work=work,source=Local?source:""});
         busy=true;ended=false;writing=false;folder="";
         U("Inputs").IsEnabled=false;U("Open").Visibility=Visibility.Collapsed;
         U("Busy").Visibility=Visibility.Visible; X("Log").Clear();
@@ -211,7 +251,7 @@ class Assistant {
         finally{
             try{Directory.Delete(root,true);}catch(IOException){}catch(UnauthorizedAccessException){}
             w.Dispatcher.Invoke(new Action(()=>{
-                busy=false;U("Inputs").IsEnabled=true;U("Busy").Visibility=Visibility.Collapsed;
+                busy=false;Location();U("Inputs").IsEnabled=true;U("Busy").Visibility=Visibility.Collapsed;
                 if(smoke)w.Close();
             }));
         }
@@ -224,18 +264,17 @@ class Assistant {
             work=IOPath.GetFullPath(args[1]);
             w.ShowInTaskbar=false;w.Opacity=0;
         }
-        Location();Pick("");
-        if(!smoke){
-            string best="";
-            foreach(string d in new[]{Here,IOPath.Combine(Home,"Downloads")}){
-                Pick(d);
-                string found=Detect(source);
-                if(found.StartsWith("#53")){best=source;break;}
-                if(found!="" && best=="")best=source;
-            }
-            Pick(best);
+        string best="";
+        if(!smoke)foreach(string d in new[]{Here,IOPath.Combine(Home,"Downloads")}){
+            string candidate=FindSource(d);
+            string found=Detect(candidate);
+            if(found.StartsWith("#53")){best=candidate;break;}
+            if(found!="" && best=="")best=candidate;
         }
+        Pick(best);
         Tab(smoke);
+        foreach(string name in new[]{"Auto","Local"})
+            ((RadioButton)U(name)).Checked+=(s,e)=>Location();
         B("AppsTab").Click+=(s,e)=>Tab(true);
         B("SystemTab").Click+=(s,e)=>Tab(false);
         B("Browse").Click+=(s,e)=>Browse(true);
@@ -244,12 +283,24 @@ class Assistant {
         B("Check").Click+=(s,e)=>Start("check");
         B("Backup").Click+=(s,e)=>Start("backup");
         B("Default").Click+=(s,e)=>{for(int i=0;i<Boxes.Length;i++)C(Boxes[i]).IsChecked=i<3;};
-        B("Auto").Click+=(s,e)=>Pick("");
         B("GetImage").Click+=(s,e)=>Start("download");
         B("Guide").Click+=(s,e)=>Visit(Repo+(writing?"/blob/main/docs/recovery.md":"#readme"));
         B("Open").Click+=(s,e)=>{if(Directory.Exists(folder))Visit(folder);};
         w.Closing+=(s,e)=>{if(busy){e.Cancel=true;MessageBox.Show(w,"操作仍在进行，请等待完成后再关闭窗口。");}};
-        if(smoke)w.Loaded+=(s,e)=>Start("apps");
+        if(smoke)w.Loaded+=(s,e)=>{
+            // Exercise both image choices without contacting a device or the network.
+            Tab(false);
+            Pick(work);
+            ((RadioButton)U("Auto")).IsChecked=true;
+            bool switched=!Local && U("GetImage").IsVisible && !U("Browse").IsVisible;
+            ((RadioButton)U("Local")).IsChecked=true;
+            if(!switched || !Local || source!=work || U("GetImage").IsVisible || !U("Browse").IsVisible){
+                Fail("安装包来源切换异常");w.Close();return;
+            }
+            Pick("");
+            Tab(true);
+            Start("apps");
+        };
         w.ShowDialog();
         if(smoke){
             File.WriteAllText(IOPath.Combine(work,"smoke.txt"),T("Status").Text+"\n"+X("Log").Text);

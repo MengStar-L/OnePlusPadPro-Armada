@@ -1,5 +1,5 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
- Title="Armada OS  ·  一加平板 Pro" Width="752" Height="728" MinWidth="690" MinHeight="510"
+ Title="Armada OS  ·  一加平板 Pro" Width="752" Height="740" MinWidth="690" MinHeight="510"
  Background="#F4F6FA" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#17253D"
  WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
  <Window.Resources>
@@ -20,6 +20,32 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style TargetType="RadioButton">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Foreground" Value="#243956"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+    <Border Name="Tile" BorderThickness="1.5" BorderBrush="#D8E1ED" Background="White" CornerRadius="9" Padding="12,8">
+     <DockPanel>
+      <Grid Width="17" Height="17" Margin="0,0,10,0" VerticalAlignment="Center">
+       <Ellipse Name="Ring" Stroke="#8F9DB2" StrokeThickness="1.5" Fill="White"/>
+       <Ellipse Name="Dot" Width="9" Height="9" Fill="#2554CD" Visibility="Hidden"/>
+      </Grid>
+      <ContentPresenter/>
+     </DockPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="#F4F7FD"/></Trigger>
+     <Trigger Property="IsChecked" Value="True">
+      <Setter TargetName="Tile" Property="BorderBrush" Value="#3164DD"/>
+      <Setter TargetName="Tile" Property="Background" Value="#EEF4FF"/>
+      <Setter TargetName="Ring" Property="Stroke" Value="#2554CD"/>
+      <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+      <Setter Property="Foreground" Value="#1848BA"/>
+     </Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="#102F7A"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style TargetType="CheckBox">
    <Setter Property="Margin" Value="0,10,0,8"/>
    <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -33,8 +59,8 @@
   </Style>
  </Window.Resources>
  <ScrollViewer VerticalScrollBarVisibility="Auto">
- <StackPanel Margin="32,25,32,20">
-  <DockPanel Margin="0,0,0,20">
+ <StackPanel Margin="28,20,28,16">
+  <DockPanel Margin="0,0,0,15">
    <Border Width="49" Height="49" Background="#2554CD" CornerRadius="13" Margin="0,0,15,0">
     <Canvas Width="32" Height="32">
      <Rectangle Canvas.Left="2" Canvas.Top="5" Width="28" Height="22" RadiusX="4" RadiusY="4" Stroke="White" StrokeThickness="2"/>
@@ -44,32 +70,51 @@
    <Button Name="Guide" DockPanel.Dock="Right" Content="使用帮助 ↗" Background="Transparent" Padding="6,10"/>
    <StackPanel>
     <TextBlock FontSize="23" FontWeight="Bold">Armada OS 双系统助手</TextBlock>
-    <TextBlock Foreground="#556783" FontSize="13" Margin="0,3,0,0">一加平板 Pro　·　OPD2404　·　12 + 256 GB　·　ColorOS 17.0.0.101 (CN01)</TextBlock>
+    <TextBlock Foreground="#556783" FontSize="13" TextWrapping="Wrap" Margin="0,3,6,0">一加平板 Pro  ·  OPD2404  ·  12 + 256 GB  ·  ColorOS 17.0.0.101 (CN01)</TextBlock>
    </StackPanel>
   </DockPanel>
   <StackPanel Name="Inputs">
-   <UniformGrid Columns="2" Margin="0,0,0,14">
+   <UniformGrid Columns="2" Margin="0,0,0,12">
     <Button Name="SystemTab" Content="安装双系统" FontWeight="SemiBold" Margin="0,0,5,0" Padding="0,11"/>
     <Button Name="AppsTab" Content="只装小工具" FontWeight="SemiBold" Margin="5,0,0,0" Padding="0,11"/>
    </UniformGrid>
    <Border CornerRadius="13" Background="White" Padding="20,15,20,16">
     <StackPanel>
      <StackPanel Name="SystemPanel">
-      <DockPanel Margin="0,0,0,7">
-       <Button DockPanel.Dock="Right" Name="GetImage" Content="仅下载镜像" Background="Transparent" Padding="4,2" FontSize="13"/>
-       <Button DockPanel.Dock="Right" Name="Auto" Content="切回自动下载" Background="Transparent" Padding="4,2" FontSize="13"/>
-       <TextBlock FontWeight="Bold" FontSize="15">Armada OS 镜像</TextBlock>
+      <TextBlock FontWeight="Bold" FontSize="15" Margin="0,0,0,10">从哪里获取 Armada OS？</TextBlock>
+      <UniformGrid Columns="2">
+       <RadioButton Name="Auto" GroupName="Origin" AutomationProperties.Name="自动下载" Margin="0,0,5,0">
+        <StackPanel>
+         <TextBlock FontWeight="SemiBold">自动下载</TextBlock>
+         <TextBlock FontSize="12" Margin="0,3,0,0" Foreground="#915311" TextWrapping="Wrap">Linux 7.3 实验版 · 尚未实机验证</TextBlock>
+        </StackPanel>
+       </RadioButton>
+       <RadioButton Name="Local" GroupName="Origin" AutomationProperties.Name="使用本地文件" Margin="5,0,0,0">
+        <StackPanel>
+         <TextBlock FontWeight="SemiBold">使用本地文件</TextBlock>
+         <TextBlock Name="Version" FontSize="12" Margin="0,3,0,0" Foreground="#52657F" TextWrapping="Wrap"/>
+        </StackPanel>
+       </RadioButton>
+      </UniformGrid>
+      <DockPanel Margin="0,10,0,11">
+       <Button DockPanel.Dock="Right" Name="GetImage" Content="仅下载到电脑" ToolTip="不连接平板，只下载并校验系统文件" VerticalAlignment="Center" Padding="12,7" FontSize="13" Margin="10,0,0,0"/>
+       <Button DockPanel.Dock="Right" Name="Browse" VerticalAlignment="Center" Padding="12,7" FontSize="13" Margin="10,0,0,0"/>
+       <StackPanel VerticalAlignment="Center">
+        <TextBlock Name="Found" FontSize="13" TextWrapping="Wrap"/>
+        <TextBlock Name="Source" Foreground="#566885" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+       </StackPanel>
       </DockPanel>
-      <DockPanel>
-       <Button DockPanel.Dock="Right" Name="Browse" Content="使用本地镜像" Margin="9,0,0,0"/>
-       <TextBox Name="Source" IsReadOnly="True" FontSize="13"/>
-      </DockPanel>
-      <TextBlock Name="Found" Foreground="#566885" FontSize="12" Margin="0,7,0,9" TextWrapping="Wrap"/>
+      <Border Height="1" Background="#E8ECF3" Margin="0,0,0,10"/>
      </StackPanel>
      <DockPanel>
-      <TextBlock VerticalAlignment="Center" Foreground="#52657F" Margin="0,0,14,0">保存到</TextBlock>
-      <Button DockPanel.Dock="Right" Name="Change" Content="更改" Background="Transparent" Padding="12,4"/>
-      <TextBox Name="Work" IsReadOnly="True" FontSize="13" Padding="7,5"/>
+      <Button DockPanel.Dock="Right" Name="Change" Content="更改位置" VerticalAlignment="Center" Padding="12,7" FontSize="13" Margin="10,0,0,0"/>
+      <StackPanel>
+       <DockPanel>
+        <TextBlock Name="WorkLabel" FontSize="14" FontWeight="SemiBold" Margin="0,0,12,0"/>
+        <TextBlock Name="Space" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
+       </DockPanel>
+       <TextBlock Name="Work" Foreground="#566885" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
      </DockPanel>
     </StackPanel>
    </Border>
@@ -82,7 +127,7 @@
      <UniformGrid Columns="3">
       <CheckBox Name="Touch" IsChecked="True" Content="游戏触控" ToolTip="游戏中模拟鼠标左键，隐藏光标"/>
       <CheckBox Name="Keyboard" IsChecked="True" Content="屏幕键盘" ToolTip="在 KDE 启用触屏输入"/>
-      <CheckBox Name="Gesture" IsChecked="True" Content="右划返回桌面" ToolTip="从屏幕右侧向左划，在 KDE 显示桌面"/>
+      <CheckBox Name="Gesture" IsChecked="True" Content="右侧左滑回桌面" ToolTip="从屏幕右侧向左划，在 KDE 显示桌面"/>
       <CheckBox Name="Controls" Content="平板控制台" ToolTip="Wi-Fi、蓝牙、声音测试，实验功能"/>
       <CheckBox Name="Mtp" Content="USB 文件传输" ToolTip="通过数据线共享 Transfer 文件夹"/>
       <CheckBox Name="Ssh" Content="SSH 管理员调试" ToolTip="为本机生成可登录平板 root 的密钥，默认不启用服务"/>
