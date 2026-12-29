@@ -9,14 +9,18 @@ import flash, device, actions, gpt
 from common import SOURCES, NEW, profile
 from catalog import choose, ITEMS
 from install import config, pub
-from gpt import B, DATA, END, LAST, USER, FMT
+from gpt import B, DATA, USER, FMT
+
+LAST = 61305855
+END = LAST - 5
 
 
-def synthetic():
+def synthetic(last=LAST):
+    end = last - 5
     e = bytearray(B)
     for i in range(14):
-        a, b = (i + 6, i + 6) if i < 12 else ((18, DATA - 1) if i == 12 else (DATA, END))
-        name = "userdata" if i == 13 else f"part{i}"
+        a, b = (i + 6, i + 6) if i < 12 else ((18, DATA - 1) if i == 12 else (DATA, end))
+        name = "userdata" if i == 13 else gpt.PREFIX[i]
         struct.pack_into(
             FMT, e, i * 128, USER.bytes_le, uuid.uuid4().bytes_le, a, b, 0, name.encode("utf-16le")
         )
@@ -34,9 +38,9 @@ def synthetic():
             0,
             0,
             a,
-            LAST + 1 - a,
+            last + 1 - a,
             6,
-            END,
+            end,
             disk,
             b,
             32,
@@ -49,7 +53,7 @@ def synthetic():
     m = bytearray(B)
     m[510:512] = b"\x55\xaa"
     m[450] = 238
-    return bytes(m + header(1, 2) + e + bytes(3 * B)), bytes(e + bytes(3 * B) + header(LAST, LAST - 4))
+    return bytes(m + header(1, 2) + e + bytes(3 * B)), bytes(e + bytes(3 * B) + header(last, last - 4))
 
 
 class Offline(unittest.TestCase):
@@ -64,7 +68,7 @@ class Offline(unittest.TestCase):
         self.assertEqual(flash.supported(self.new, "install"), (self.id, self.new))
         for a, b, expected in zip(self.old, self.new, ({1, 2}, {0, 4})):
             self.assertEqual({i // B for i, (x, y) in enumerate(zip(a, b)) if x != y}, expected)
-        self.assertEqual((END + 1 - gpt.START) * B, 64 << 30)
+        self.assertEqual((END + 1 - gpt.layout(self.new).start) * B, 64 << 30)
 
     def test_no_automatic_partitioning(self):
         self.assertRaises(ValueError, flash.supported, self.old, "install")
@@ -121,6 +125,7 @@ class Offline(unittest.TestCase):
 
     def test_partition_consent(self):
         dev = Mock()
+        dev.free.return_value = 91 << 30
         with patch("builtins.input", return_value=""):
             self.assertRaises(
                 ValueError, actions.partition, dev, None, None, self.old, self.new, None, {}

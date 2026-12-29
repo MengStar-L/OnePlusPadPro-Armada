@@ -21,30 +21,22 @@ const (
 	archive     = "@ARCHIVE@"
 	file        = "/data/local/tmp/opd2404armada01/armada.opd"
 	n           = 8 << 20
-	count       = 8192
+	count       = gib * 128
 )
 
-func need(b bool, k string) {
-	if !b {
-		fmt.Println("STOP", k)
-		os.Exit(3)
-	}
-}
 func ok(e error) {
 	if e != nil {
 		fmt.Println("ERROR", e)
 		os.Exit(4)
 	}
 }
-func get(p string) string { b, e := os.ReadFile(p); ok(e); return strings.TrimSpace(string(b)) }
 func check() {
 	const a = "/sys/block/sda/"
 	const l = a + "sda15/"
-	need(os.Getuid() == 0 && get(a+"size") == "490446848" && get(a+"device/model") == "HN8T15DEHKX075" && get(a+"device/rev") == "A003", "hardware")
+	guard(false)
 	need(get(a+"queue/logical_block_size") == "4096" && get(l+"partition") == "15" && get(l+"dev") == "8:15", "identity")
-	need(get(l+"size") == "134217728" && get(l+"start") == "356229080" && get(a+"sda14/start") == "30152544" && get(a+"sda14/size") == "326076536", "extent")
+	need(get(l+"size") == fmt.Sprint(linuxBlocks*8) && get(l+"start") == fmt.Sprint(linuxStart*8), "extent")
 	need(strings.Contains("\n"+get(l+"uevent")+"\n", "\nPARTNAME=linux\n") && get(l+"ro") == "0", "linux")
-	need(get("/sys/block/dm-46/size") == "326076536" && get("/sys/block/dm-46/dm/name") == "userdata", "userdata")
 	files, e := os.ReadDir(l + "holders")
 	ok(e)
 	need(len(files) == 0, "mapped")
@@ -63,7 +55,7 @@ func disk(write bool) int {
 	need(st.Mode&syscall.S_IFMT == syscall.S_IFBLK && st.Rdev == 8<<8|15, "device number")
 	var size uint64
 	_, _, er := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), 0x80081272, uintptr(unsafe.Pointer(&size)))
-	need(er == 0 && size == 64<<30, "size")
+	need(er == 0 && size == gib<<30, "size")
 	return fd
 }
 func write(buf []byte) {
@@ -86,7 +78,7 @@ func write(buf []byte) {
 	check()
 	fd := disk(true)
 	defer syscall.Close(fd)
-	fmt.Println("ARM64 archive SHA256 matched. Exclusive sda15, 64 GiB")
+	fmt.Println("ARM64 archive SHA256 matched. Exclusive sda15,", gib, "GiB")
 	raw := make([]byte, n+65536)
 	var head [36]byte
 	var single [1]byte
@@ -112,7 +104,7 @@ func write(buf []byte) {
 		digest := sha256.Sum256(buf)
 		need(bytes.Equal(digest[:], head[4:]), "payload hash")
 		if i == 0 {
-			need(binary.LittleEndian.Uint16(buf[1080:]) == 0xef53 && binary.LittleEndian.Uint32(buf[1028:]) == 16777216 && binary.LittleEndian.Uint32(buf[1048:]) == 2, "ext4")
+			need(binary.LittleEndian.Uint16(buf[1080:]) == 0xef53 && binary.LittleEndian.Uint32(buf[1028:]) == linuxBlocks && binary.LittleEndian.Uint32(buf[1360:]) == 0 && binary.LittleEndian.Uint32(buf[1048:]) == 2, "ext4")
 		}
 		size, e := syscall.Pwrite(fd, buf, int64(i)*n)
 		ok(e)
@@ -145,7 +137,7 @@ func main() {
 		ok(e)
 		need(a == n, "read size")
 		h.Write(buf)
-		if (i+1)%512 == 0 {
+		if (i+1)%512 == 0 || i+1 == count {
 			fmt.Println("readback GiB", (i+1)/128, "elapsed", time.Since(t).Round(time.Second))
 		}
 	}

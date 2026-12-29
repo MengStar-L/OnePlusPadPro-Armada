@@ -70,7 +70,7 @@
    <Button Name="Guide" DockPanel.Dock="Right" Content="使用帮助 ↗" Background="Transparent" Padding="6,10"/>
    <StackPanel>
     <TextBlock FontSize="23" FontWeight="Bold">Armada OS 双系统助手</TextBlock>
-    <TextBlock Foreground="#556783" FontSize="13" TextWrapping="Wrap" Margin="0,3,6,0">一加平板 Pro  ·  OPD2404  ·  12 + 256 GB  ·  ColorOS 17.0.0.101 (CN01)</TextBlock>
+    <TextBlock Foreground="#556783" FontSize="13" TextWrapping="Wrap" Margin="0,3,6,0">一加平板 Pro  ·  OPD2404  ·  ColorOS 17.0.0.101 (CN01)</TextBlock>
    </StackPanel>
   </DockPanel>
   <StackPanel Name="Inputs">

@@ -31,7 +31,26 @@ def compile_go(work, name, *paths):
     return binary
 
 
-def helpers(work, remote, info, old=None, new=None):
+def helpers(work, remote, info, target_pair, hardware, old=None, fs=None):
+    target = gpt.layout(target_pair)
+    need(target.ident and target.gib == info["gib"] and hardware.storage == gpt.storage_gb(target.blocks),
+         "写入器分区大小不符")
+    def fingerprint(pair):
+        return hashlib.sha256(b"".join(pair)).hexdigest()
+    constants = dict(diskBlocks=target.blocks, dataStart=gpt.DATA, gib=target.gib,
+                     ufsModel=hardware.model, ufsRev=hardware.revision,
+                     beforeSHA=fingerprint(old) if old else "", afterSHA=fingerprint(target_pair))
+    if old:
+        need(gpt.prepare(old, target.ident, target.gib) == target_pair, "GPT 校验错误")
+        main, users = fs
+        need(1024 < main < target.userdata and main % 512 == 0 and
+             target.gib * gpt.PER_GIB < users <= gpt.layout(old).userdata - main,
+             "缩容超出 F2FS 主区范围")
+        constants.update(mainBlock=main, userBlocks=users, reserveBlocks=gpt.RESERVE*gpt.PER_GIB)
+    (work/"target.go").write_text("package main\n" + "".join(
+        f"const {k} = {json.dumps(v)}\n" for k, v in constants.items()))
+    shutil.copyfile(ROOT/"installer/guard.go", work/"guard.go")
+    shared = [work/"target.go", work/"guard.go"]
     code = (ROOT / "installer/writer.go").read_text()
     for k, v in [
         ("@ARCHIVE@", info["sha256"]),
@@ -43,16 +62,18 @@ def helpers(work, remote, info, old=None, new=None):
         code = code.replace(k, v)
     p = work / "writer.go"
     p.write_text(code)
-    files = [compile_go(work, "writer", p)]
+    files = [compile_go(work, "writer", p, *shared)]
     if old:
-        need(gpt.prepare(old, gpt.inspect(new)) == new, "GPT 校验错误")
+        shutil.copyfile(ROOT/"partition/check.go", work/"check.go")
+        shared.append(work/"check.go")
         sidecar = "package main\n"
-        for key, blob in zip(("oldP", "oldS", "newP", "newS"), old + new):
+        for key, blob in zip(("oldP", "oldS", "newP", "newS"), old + target_pair):
             sidecar += "const " + key + '="' + base64.b64encode(blob).decode() + '"\n'
         (work / "gptdata.go").write_text(sidecar)
         shutil.copyfile(ROOT / "partition/layout.go", work / "layout.go")
-        files.append(compile_go(work, "layout", work / "layout.go", work / "gptdata.go"))
-        files.append(compile_go(work, "shrink", ROOT / "partition/shrink.go"))
+        files.append(compile_go(work, "layout", work / "layout.go", work / "gptdata.go", *shared))
+        shutil.copyfile(ROOT/"partition/shrink.go", work/"shrink.go")
+        files.append(compile_go(work, "shrink", work/"shrink.go", *shared))
     return {f.name: sha(f) for f in files}
 
 
@@ -91,27 +112,38 @@ def clean(dev, path, files):
     dev.shell("cd " + path + " && rm " + " ".join(files) + " && cd .. && rmdir " + path)
 
 
-def partition(dev, work, path, old, new, boot, files):
-    # This branch is unreachable from the normal installation entry point.
-    need(gpt.prepare(old, gpt.inspect(new)) == new, "分区规划不一致")
+def partition(dev, work, path, old, new, boot, files, archive_size=0):
+    target = gpt.layout(new)
+    gib = target.gib
+    before = gpt.layout(old)
+    need(gpt.prepare(old, target.ident, gib) == new, "分区规划不一致")
     dev.probe(old, boot)
+    def check_space():
+        free = dev.free()
+        before.require_space(gib, free)
+        need(free - gib * GIB > archive_size + 8 * GIB, "请为 ColorOS 和实际安装包再清理一些空间")
+    check_space()
     confirm(
-        "高风险！从 userdata 缩小 64 GiB 并更新主备 GPT。可能全部丢失数据、无法开机。\n"
+        f"高风险！从 userdata 缩小 {gib} GiB 并更新主备 GPT。可能全部丢失数据、无法开机。\n"
         "请确认照片和应用已另行备份，已验证按键可进 Bootloader Fastboot，具备救援条件。",
-        "SHRINK OPD2404 64",
+        f"SHRINK OPD2404 {gib}",
     )
-    dev.fastboot(False)
+    dev.fastboot(old)
     dev.fb("reboot")
     dev.wait_android(old, boot)
+    check_space()
     parts = {k: files[k] for k in ("shrink.arm64", "layout.arm64")}
     stage(dev, work, path, parts)
     dev.probe(old, boot)
-    confirm("即将执行 F2FS 在线缩容，随后立即核对边界并提交 GPT。不要断电、拔线或中断。", "COMMIT GPT")
-    save(work / "partition-started.json", {"partuuid": gpt.inspect(new)})
+    check_space()
+    confirm(f"即将为 Armada OS 划出 {gib} GiB，缩小 ColorOS 数据区并修改分区表。不要断电、拔线或中断。", "COMMIT GPT")
+    dev.probe(old, boot)
+    check_space()
+    save(work / "partition-started.json", {"partuuid": target.ident, "gib": gib})
     print("正在缩小 userdata，请等待……", flush=True)
     # Run both helpers on the tablet, including the safety checks between them.
     result = dev.shell(
-        "cd " + path + " && ./shrink.arm64 shrink-r3-64 && ./layout.arm64 r3-commit-64", timeout=2400
+        "cd " + path + f" && ./shrink.arm64 shrink-{gib} && ./layout.arm64 commit-{gib}", timeout=max(2400, gib*40)
     )
     (work / "partition.log").write_text(result)
     need(
@@ -129,9 +161,11 @@ def partition(dev, work, path, old, new, boot, files):
 def install_root(dev, work, path, pair, previous, info, files, ident):
     need(gpt.inspect(pair) == ident, "分区标识不符")
     dev.probe(pair, previous)
-    free = int(dev.shell("df -k /data").splitlines()[-1].split()[3]) * 1024
-    need(free > info["bytes"] + 6 * GIB, "Android 可用空间不足，请至少留出 14 GiB")
-    confirm("将完整覆盖 64 GiB 的 linux 分区，包括旧系统、游戏和存档。", "ERASE LINUX")
+    gib = gpt.layout(pair).gib
+    need(gib == info["gib"], "安装包大小和目标分区不符")
+    need(dev.free() > info["bytes"] + 6 * GIB, "Android 可用空间不足，请为安装包及系统留出空间")
+    confirm(f"将完整覆盖 {gib} GiB 的 linux 分区，包括旧系统、游戏和存档。", "ERASE LINUX")
+    need(dev.free() > info["bytes"] + 6 * GIB, "Android 可用空间已经变化")
     staged = {"writer.arm64": files["writer.arm64"], "armada.opd": info["sha256"]}
     stage(dev, work, path, staged)
     dev.probe(pair, previous)
@@ -143,7 +177,7 @@ def install_root(dev, work, path, pair, previous, info, files, ident):
     )
     need(status.startswith("started:"), "写入程序启动未确认")
     last = ""
-    for _ in range(720):
+    for _ in range(max(720, gib*12)):
         time.sleep(5)
         log = dev.shell("cat " + path + "/install.log")
         (work / "install.log").write_text(log)
@@ -162,8 +196,8 @@ def install_root(dev, work, path, pair, previous, info, files, ident):
     need(
         "ARMADA VERIFIED" in log
         and "full readback " + info["image"] in log
-        and "written GiB 64" in log
-        and "readback GiB 64" in log,
+        and f"written GiB {gib} elapsed" in log
+        and f"readback GiB {gib} elapsed" in log,
         "全盘回读未确认。写入器可能仍在工作，请勿重启。",
     )
     fs = dev.shell("/system/bin/e2fsck -fn /dev/block/sda15 2>&1", timeout=600)
@@ -172,7 +206,7 @@ def install_root(dev, work, path, pair, previous, info, files, ident):
     dev.probe(pair, previous)
     save(work / "root-ok.json", info)
     clean(dev, path, [*staged, "install.log"])
-    print("Armada OS 写入及 64 GiB 完整回读通过。")
+    print(f"Armada OS 写入及 {gib} GiB 完整回读通过。")
 
 
 def menu(dev, work, pair, previous, meta):
@@ -193,7 +227,7 @@ def menu(dev, work, pair, previous, meta):
             "将从内存临时启动菜单。请选择 " + system + " 并短按电源确认。若出现黑屏或卡住，请停止。",
             "TEST " + token,
         )
-        dev.fastboot(True)
+        dev.fastboot(pair)
         need(sha(temp) == meta["image_sha256"], "临时文件已改变")
         reply = dev.fb("boot", temp, timeout=120)
         need("Booting" in reply and reply.count("OKAY") >= 2, "临时启动命令未确认")
@@ -206,7 +240,7 @@ def menu(dev, work, pair, previous, meta):
         "最后一步会覆盖 boot_a，可能无法开机。请确认两套系统均测试成功，并保留 backup/boot_a.img。",
         "FLASH BOOT_A",
     )
-    dev.fastboot(True)
+    dev.fastboot(pair)
     need(sha(perm) == meta["signed"], "AVB 文件已改变")
     save(work / "boot-started.json", meta)
     result = dev.fb("flash", "boot_a", perm, timeout=180)

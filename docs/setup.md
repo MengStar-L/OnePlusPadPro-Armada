@@ -25,7 +25,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-窗口中若提示缺少命令，先把对应程序的目录加入 PATH。`Start.cmd` 优先使用项目中的 `.venv`。工作目录默认在用户目录下的 `OPD-Armada`，电脑会生成 64 GiB 镜像、中间文件、备份和本地密钥。每次新建独立目录。首次构建还要访问 GitHub 和 Alpine 下载站，离线检查与备份不需要联网。
+窗口中若提示缺少命令，先把对应程序的目录加入 PATH。`Start.cmd` 优先使用项目中的 `.venv`。工作目录默认在用户目录下的 `OPD-Armada`，电脑会生成与所选分区等大的镜像、中间文件、备份和本地密钥。每次新建独立目录。首次构建还要访问 GitHub 和 Alpine 下载站，离线检查与备份不需要联网。
 
 ## 下载 Armada OS
 
@@ -75,6 +75,8 @@ python -X utf8 -IB installer/download.py --ci54
 .\Start.cmd --source E:\ArmadaFiles --work E:\ArmadaWork
 ```
 
-选项 4 仅供已有准确分区信息的用户在电脑预构建。需要同时传入 `--stock` 和目标设备现有 `linux` 分区的 `--partuuid`。不要使用文件系统 UUID。安装入口会重新构建并校验，不能将预构建文件手动刷入。
+选项 6 会询问首次分区大小，也可用 `--size-gib 64` 指定容量，仍需经过空间检查和写入确认。选项 5 沿用已有分区，指定不同大小时会停止。
+
+选项 4 仅供已有准确分区信息的用户在电脑预构建。需要传入 `--stock`、目标设备 `linux` 分区的 `--partuuid`、`--size-gib` 和 `--disk-blocks`（主盘总 4 KiB 块数，非 512 字节扇区数）。纯离线构建不会生成可执行的设备写入工具。不要使用文件系统 UUID。安装入口会重新构建并校验，不能将预构建文件手动刷入。
 
 </details>

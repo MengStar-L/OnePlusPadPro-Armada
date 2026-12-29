@@ -31,6 +31,7 @@ def raw_hash(sources):
 
 
 GIB = 1 << 30
+WORK_EXTRA = 26  # tools, device backups, temporary archives, margin
 
 
 def need(ok, what):

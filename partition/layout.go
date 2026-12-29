@@ -5,66 +5,19 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
 	"hash/crc32"
 	"os"
-	"strings"
 	"syscall"
 	"unsafe"
 )
 
-func need(ok bool, k string) {
-	if !ok {
-		fmt.Println("STOP", k)
-		os.Exit(3)
-	}
-}
-func get(p string) string {
-	a, e := os.ReadFile(p)
-	need(e == nil, p)
-	return strings.TrimSpace(string(a))
-}
 func blob(s string) []byte {
 	b, e := base64.StdEncoding.DecodeString(s)
 	need(e == nil, "embedded")
 	return b
 }
 
-const block = 4096
-const last = 61305855
-
-var le = binary.LittleEndian
-
-func safeData() {
-	need(get("/sys/block/dm-46/dm/name") == "userdata" && get("/sys/block/dm-46/size") == "460294264", "data mapping")
-	sl, e := os.ReadDir("/sys/block/dm-46/slaves")
-	need(e == nil && len(sl) == 1 && sl[0].Name() == "sda14", "slave")
-	f, e := os.Open("/dev/block/dm-46")
-	need(e == nil, "dm open")
-	defer f.Close()
-	var a [8192]byte
-	n, e := f.ReadAt(a[:], 0)
-	need(n == len(a) && e == nil, "sb")
-	b := a[1024:4096]
-	need(bytes.Equal(b, a[5120:]) && le.Uint32(b) == 0xf2f52010 && le.Uint64(b[36:]) == 40759567 && le.Uint32(b[68:]) == 79265 && le.Uint32(b[92:]) == 175616, "F2FS size")
-	need(175616+uint64(le.Uint32(b[68:]))*512 <= 40759567, "end")
-	var ver uint64
-	var count uint64
-	var flags uint32
-	for _, off := range []int64{512, 1024} {
-		n, e = f.ReadAt(a[:4096], off*4096)
-		need(e == nil && n == 4096, "cp")
-		if v := le.Uint64(a[:]); v > ver {
-			ver = v
-			count = le.Uint64(a[8:])
-			flags = le.Uint32(a[132:])
-		}
-	}
-	need(count == 40408576 && flags&(0x4000|0x10|0x8|0x1000) == 0, "active checkpoint")
-	var stat syscall.Statfs_t
-	need(syscall.Statfs("/data", &stat) == nil && stat.Bsize == block && stat.Blocks == 40759055, "mounted size")
-}
 func validate(p, s []byte) {
 	need(len(p) == 6*block && len(s) == 5*block && bytes.Equal(p[2*block:3*block], s[:block]), "array mirror")
 	for _, h := range [][]byte{p[block : 2*block], s[4*block:]} {
@@ -76,18 +29,22 @@ func validate(p, s []byte) {
 	}
 }
 func main() {
-	need(len(os.Args) == 2 && os.Args[1] == "r3-commit-64" && os.Getuid() == 0, "args")
+	need(len(os.Args) == 2 && os.Args[1] == "commit-"+fmt.Sprint(gib) && os.Getuid() == 0, "args")
 	p, s := blob(oldP), blob(oldS)
 	np, ns := blob(newP), blob(newS)
 	validate(p, s)
 	validate(np, ns)
 	need(bytes.Equal(p[:block], np[:block]) && bytes.Equal(p[3*block:], np[3*block:]) && bytes.Equal(s[block:4*block], ns[block:4*block]), "preserved")
-	x := ns[:block]
-	need(le.Uint64(x[13*128+32:]) == 3769068 && le.Uint64(x[13*128+40:]) == 44528634 && le.Uint64(x[14*128+32:]) == 44528635 && le.Uint64(x[14*128+40:]) == 61305850, "split")
-	need(get("/sys/block/sda/device/rev") == "A003" && get("/sys/block/sda/device/model") == "HN8T15DEHKX075" && get("/sys/block/sda/queue/logical_block_size") == "4096", "target")
-	need(get("/sys/block/sda/sda14/start") == "30152544" && get("/sys/block/sda/sda14/size") == "460294264" && get("/sys/block/sda/dev") == "8:0", "layout")
+	x, y := ns[:block], s[:block]
+	need(bytes.Equal(y[:13*128+40], x[:13*128+40]) &&
+		bytes.Equal(y[13*128+48:14*128], x[13*128+48:14*128]) &&
+		bytes.Equal(y[15*128:], x[15*128:]) && bytes.Equal(y[14*128:15*128], make([]byte, 128)), "allowed entries")
+	need(le.Uint64(y[13*128+40:]) == last-5 && le.Uint64(x[13*128+32:]) == dataStart &&
+		le.Uint64(x[13*128+40:]) == linuxStart-1 && le.Uint64(x[14*128+32:]) == linuxStart &&
+		le.Uint64(x[14*128+40:]) == last-5, "split")
+	dm := guard(true)
 	syscall.Sync()
-	safeData()
+	safeData(dm, true)
 	buf, e := syscall.Mmap(-1, 0, 6*block, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	need(e == nil, "mem")
 	fd, e := syscall.Open("/dev/block/sda", syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_DIRECT|syscall.O_SYNC|syscall.O_NOFOLLOW, 0)
@@ -124,7 +81,7 @@ func main() {
 	}
 	need(match(0, p) && match(last-4, s), "old table")
 	fmt.Println("Current GPT exact and F2FS below new end")
-	safeData()
+	safeData(dm, true)
 	if !put(last-4, ns[:block]) || !put(last, ns[4*block:]) || !match(last-4, ns) {
 		if match(0, p) && !match(last-4, s) {
 			fmt.Println("restoring secondary", put(last-4, s[:block]) && put(last, s[4*block:]) && match(last-4, s))

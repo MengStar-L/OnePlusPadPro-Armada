@@ -7,8 +7,8 @@ grep -Fq 'root=PARTUUID=@UUID@' /proc/cmdline || exit 1
 for part in /sys/block/sd?/*/partition; do
   p=$(dirname "$part")
   if grep -qx 'PARTNAME=linux' "$p/uevent"; then
-    test "$(cat "$p/size")" = 134217728
-    test "$(cat "$p/start")" = 356229080
+    test "$(cat "$p/size")" = @LINUX_SECTORS@
+    test "$(cat "$p/start")" = @LINUX_START@
     grep -q " $(cat "$p/dev") / / " /proc/self/mountinfo
     rootdev=$(basename "$(dirname "$p")")
   fi
@@ -42,7 +42,7 @@ END
 #!/usr/bin/bash
 set -eu
 export PATH=/usr/bin:/usr/sbin
-test "$(uname -r)" = 7.4.0-g13eb708bbb65
+test "$(uname -r)" = @KERNEL@
 grep -Fq 'root=PARTUUID=@UUID@' /proc/cmdline || exit 1
 test -e /run/opd-storage-ok
 test -d /sys/kernel/config/usb_gadget

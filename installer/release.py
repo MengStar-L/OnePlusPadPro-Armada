@@ -9,7 +9,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from common import GIB, NEW, RELEASE, SOURCES, checked, need, sha
+from common import WORK_EXTRA, GIB, NEW, RELEASE, SOURCES, checked, need, sha
 
 BASE = "https://github.com/Osilvfe/caihong-linux-rootfs/releases/download/v0.2/"
 CHUNK = 64 << 20
@@ -94,7 +94,7 @@ def transfer(dest, name, size, digest, progress, opener=urllib.request.urlopen, 
         print("断点内容校验失败，重新下载", name, flush=True)
 
 
-def download(base, *, install=False, exact=False):
+def download(base, *, install_gib=0, exact=False):
     dest = base if exact else base / "images" / "caihong-v0.2"
     dest.mkdir(parents=True, exist_ok=True)
     need(dest.resolve() == dest.absolute(), "请使用普通本地文件夹")
@@ -104,7 +104,7 @@ def download(base, *, install=False, exact=False):
     total = sum(size for size, _ in RELEASE.values())
     left = sum(max(0, size - _partial(dest / (name + ".partial")))
                for name, (size, _) in RELEASE.items() if not (dest / name).exists())
-    required = left + (90 * GIB if install else 128 * MIB)
+    required = left + ((install_gib + WORK_EXTRA) * GIB if install_gib else 128 * MIB)
     need(shutil.disk_usage(base).free >= required,
          f"保存位置空间不足，请选择至少有 {(required + GIB - 1) // GIB} GiB 可用的磁盘")
     gate = threading.Lock()

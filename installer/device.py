@@ -2,7 +2,8 @@
 
 from common import *
 import base64, re, time
-import gpt
+import gpt, struct
+from dataclasses import dataclass
 
 BOOT_BYTES = 192 << 20
 PARTITIONS = "boot_a init_boot_a vendor_boot_a dtbo_a vbmeta_a vbmeta_system_a vbmeta_vendor_a abl_a abl_b persist nonmodemst1 nonmodemst2 modem_a modem_b".split()
@@ -36,6 +37,55 @@ def single():
     return rows[0][0]
 
 
+def ram_tier(kib):
+    # MemTotal omits reserved memory. Only use this estimate for the UI.
+    for value in (8, 12, 16):
+        if (value - 3) * 1024**2 < kib <= value * 1024**2:
+            return value
+    raise ValueError("不支持的内存容量")
+
+
+@dataclass(frozen=True)
+class Hardware:
+    ram: int
+    storage: int
+    model: str
+    revision: str
+
+    @property
+    def label(self):
+        return f"OPD2404 · 约 {self.ram} GB 内存 + {self.storage} GB 存储"
+
+
+def free_bytes(df, expected):
+    fields = df.splitlines()[-1].split() if df else []
+    need(len(fields) >= 6 and fields[-1] == "/data" and fields[0] == "/dev/block/" + expected,
+         "无法核对 /data 可用空间")
+    total, used, available = map(int, fields[1:4])
+    need(total > 0 and min(used, available) >= 0 and used + available <= total,
+         "Android 可用空间读数异常")
+    return available * 1024
+
+
+def filesystem(sb, cps, blocks):
+    need(len(sb) == 8192 and sb[1024:4096] == sb[5120:], "F2FS 超级块不一致")
+    def u(off):
+        return struct.unpack_from("<I", sb, 1024 + off)[0]
+    need((u(0), u(16), u(20), u(24), u(72), u(76)) == (0xf2f52010, 12, 9, 1, 512, 512),
+         "不支持此 F2FS 几何参数")
+    main = u(92)
+    need(struct.unpack_from("<Q", sb, 1060)[0] == blocks and 1024 < main < blocks
+         and main % 512 == 0 and u(44) == u(68) == (blocks-main)//512,
+         "F2FS 容量与分区不一致，可能有未完成的缩容，禁止继续")
+    need(len(cps) == 2 and all(len(c) == 4096 for c in cps), "F2FS 检查点读取失败")
+    active = max(cps, key=lambda c: struct.unpack_from("<Q", c)[0])
+    version, users, valid = struct.unpack_from("<QQQ", active)
+    flags = struct.unpack_from("<I", active, 132)[0]
+    need(version and 0 < valid <= users <= u(68)*512 and not flags & 0x7818,
+         "F2FS 检查点异常，不能分区")
+    return main, users
+
+
 class Device:
     def __init__(self):
         self.serial = single()
@@ -61,7 +111,7 @@ class Device:
         )
         need(block == 4096 and size % 8 == 0 and size >= 88, "扇区布局异常")
         if disk == "sda":
-            need(size == 490446848, "仅支持实测的 256 GB 存储")
+            gpt.storage_gb(size // 8)
 
         def read(start, n):
             data = self.shell(
@@ -71,7 +121,22 @@ class Device:
             need(len(data) == n * 4096, "GPT 读取不完整")
             return data
 
-        return read(0, 6), read(size // 8 - 5, 5)
+        pair = read(0, 6), read(size // 8 - 5, 5)
+        if disk == "sda":
+            need(gpt.layout(pair).blocks * 8 == size, "GPT 与实际磁盘容量不符")
+        return pair
+
+    def free(self):
+        return free_bytes(self.shell("df -k /data"), self.dm)
+
+    def read_fs(self, blocks):
+        def read(off, count=1):
+            raw = self.shell(f"set -o pipefail; dd if=/dev/block/{self.dm} bs=4096 skip={off} count={count} 2>/dev/null | base64 -w 0")
+            return base64.b64decode(raw, validate=True)
+        main, users = filesystem(read(0, 2), [read(512), read(1024)], blocks)
+        need(self.shell(f"cat /sys/fs/f2fs/{self.dm}/main_blkaddr") == str(main),
+             "F2FS 主区起点不一致")
+        return main, users
 
     def bootsum(self):
         return self.shell("sha256sum /dev/block/sde13", 240).split()[0]
@@ -96,13 +161,11 @@ class Device:
             "引导锁或启动设备不匹配",
         )
         mem = int(re.search(r"(?m)^MemTotal:\s+(\d+) kB", sh("cat /proc/meminfo"))[1])
-        need(9 * 1024**2 < mem < 13 * 1024**2, "仅限 12 GB 内存机型")
+        ram = ram_tier(mem)
         need(int(sh("cat /sys/class/power_supply/battery/capacity")) >= 60, "电量请保持在 60% 以上")
-        need(
-            sh("cat /sys/block/sda/device/model /sys/block/sda/device/rev").split()
-            == ["HN8T15DEHKX075", "A003"],
-            "UFS 型号或固件不匹配",
-        )
+        model, rev = sh("cat /sys/block/sda/device/model /sys/block/sda/device/rev").split()
+        need(all(re.fullmatch(r"[A-Za-z0-9_.+-]{1,32}", x) for x in (model, rev)),
+             "无法确认 UFS 型号及固件")
         need(sh("readlink -f /dev/block/by-name/boot_a") == "/dev/block/sde13", "boot_a 映射有误")
         for n, want in ((1, 0), (2, 0), (4, 0), (6, 1), (7, 1)):
             reply = sh(
@@ -114,20 +177,29 @@ class Device:
             need(m and int(m[1], 16) == want, "A 槽未成功启动或正在合并系统更新")
         need(sh("stat -c %s /metadata/ota/state; ls -A /metadata/ota/snapshots") == "0", "OTA 状态异常")
         pair = self.sectors("sda")
-        ident = gpt.inspect(pair)
+        geom = gpt.layout(pair)
+        ident = geom.ident
         if expected is not None:
             need(pair == expected, "GPT 已发生改变")
         if boot is not None:
             need(self.bootsum() == boot, "boot_a 与预期不符")
-        size = "326076536" if ident else "460294264"
-        need(
-            sh("cat /sys/block/sda/sda14/size /sys/block/dm-46/size /sys/block/dm-46/dm/name").split()
-            == [size, size, "userdata"],
-            "userdata 映射不符",
-        )
-        need(sh("ls -1 /sys/block/dm-46/slaves") == "sda14", "加密层后端不符")
+        hw = Hardware(ram, gpt.storage_gb(geom.blocks), model, rev)
+        need(getattr(self, "hardware", hw) == hw, "设备内存或 UFS 标识发生变化")
+        self.hardware = hw
+        mounts = re.findall(r"(?m)^/dev/block/(dm-\d+) /data f2fs rw,", sh("cat /proc/mounts"))
+        need(len(mounts) == 1, "未找到唯一可写的 F2FS /data")
+        self.dm = mounts[0]
+        size = str(geom.userdata * 8)
+        path = "/sys/block/" + self.dm
+        need(sh("readlink -f /dev/block/by-name/userdata") == "/dev/block/sda14"
+             and sh("cat /sys/block/sda/dev /sys/block/sda/sda14/start /sys/block/sda/sda14/size "
+                    + path + "/size " + path + "/dm/name").split()
+             == ["8:0", str(gpt.DATA*8), size, size, "userdata"], "userdata 映射不符")
+        need(sh("ls -1 " + path + "/slaves") == "sda14", "加密层后端不符")
         if ident:
             need(sh("readlink -f /dev/block/by-name/linux") == "/dev/block/sda15", "Linux 分区映射错误")
+            need(sh("cat /sys/block/sda/sda15/start /sys/block/sda/sda15/size /sys/block/sda/sda15/dev").split()
+                 == [str(geom.start*8), str(geom.gib*GIB//512), "8:15"], "Linux 实际边界不符")
             need(
                 " 8:15 " not in sh("cat /proc/self/mountinfo")
                 and not sh("ls -A /sys/block/sda/sda15/holders"),
@@ -137,7 +209,7 @@ class Device:
             need(
                 sh("if test -e /dev/block/sda15; then echo present; fi") == "", "磁盘布局已变，请先检查"
             )
-        print("OPD2404 · A 槽 · " + ("已识别 64 GiB linux" if ident else "尚未分区"), flush=True)
+        print(hw.label + " · " + (f"已有 {geom.gib} GiB Linux" if ident else "尚未分区"), flush=True)
         return pair
 
     def backup(self, work, pair):
@@ -173,7 +245,8 @@ class Device:
         r = run(self.fastpath, "-s", self.serial, *args, capture_output=True, timeout=timeout)
         return (r.stderr + r.stdout).decode(errors="replace")
 
-    def fastboot(self, with_linux):
+    def fastboot(self, pair):
+        geom = gpt.layout(pair)
         self.adb("reboot", "bootloader")
         for _ in range(60):
             time.sleep(1)
@@ -190,10 +263,10 @@ class Device:
             "slot-unbootable:a": "no",
             "snapshot-update-status": "none",
             "partition-size:boot_a": BOOT_BYTES,
-            "partition-size:userdata": (40759567 if with_linux else 57536783) * 4096,
+            "partition-size:userdata": geom.userdata * gpt.B,
         }
-        if with_linux:
-            values["partition-size:linux"] = 64 * GIB
+        if geom.gib:
+            values["partition-size:linux"] = geom.gib * GIB
         for name, expected in values.items():
             m = re.search("(?m)^" + re.escape(name) + r":\s*(\S+)", self.fb("getvar", name))
             need(

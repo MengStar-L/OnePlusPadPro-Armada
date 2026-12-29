@@ -25,7 +25,7 @@ class AssistantTests(unittest.TestCase):
 
     def test_fresh_requires_permission(self):
         with patch.object(worker.device,'dialog',return_value=False) as confirm:
-            self.assertRaises(ValueError,worker.route,synthetic())
+            self.assertRaises(ValueError,worker.route,synthetic(),64)
             self.assertEqual(confirm.call_args.args[1],"FIRST")
 
     def test_existing_never_shrinks(self):
@@ -50,6 +50,8 @@ class AssistantTests(unittest.TestCase):
             patch.object(worker.portable,'prepare'), patch.object(worker,'ask',return_value=True), patch.object(worker.flash,'execute',side_effect=AssertionError):
             dev=Mock()
             dev.probe.return_value=synthetic()
+            dev.free.return_value=91 << 30
+            dev.hardware=worker.device.Hardware(12,256,"TEST","01")
             factory.return_value=dev
             worker.main(dict(mode='check',items=[],source='',work=t))
             dev.backup.assert_not_called()

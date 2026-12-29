@@ -9,7 +9,7 @@ mount -t sysfs sysfs /sys
  set -eu
  sh /load.sh
  test "$(cat /sys/block/vda/serial)" = OPD-KIT
- test "$(cat /sys/block/vda/size)" = 134217728
+ test "$(cat /sys/block/vda/size)" = @LINUX_SECTORS@
  test "$(cat /sys/block/vda/ro)" = 0
  test ! -e /dev/vdb
  apk --repositories-file /dev/null --no-network --no-progress add --force-non-repository /apk/*.apk

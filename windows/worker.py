@@ -10,7 +10,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'installer')]
 import flash, device, portable, gpt, release
-from common import STOCK, SOURCES, NEW, RELEASE, GIB, checked, sha, need, profile
+from common import STOCK, SOURCES, NEW, RELEASE, GIB, WORK_EXTRA, checked, sha, need, profile
 
 def send(kind, *fields):
     print('@@'+json.dumps([kind,*map(str,fields)],ensure_ascii=False),flush=True)
@@ -40,10 +40,35 @@ def original():
 def work_ready(path):
     send('folder',path)
 
-def route(pair):
+def capacity(dev, pair, base, download):
+    geom = gpt.layout(pair)
+    free = dev.free()
+    limit = geom.limit(free)
+    need(limit >= gpt.MIN_GIB, f"平板可用 {free/GIB:.1f} GiB，至少需要 {gpt.MIN_GIB+gpt.RESERVE} GiB。"
+         "请先清理 ColorOS 空间。")
+    overhead = WORK_EXTRA
+    cache = base/'images/caihong-v0.2'
+    if download:
+        left = sum(size for name,(size,_) in RELEASE.items() if not (cache/name).is_file())
+        overhead += (left+GIB-1)//GIB
+    pc = shutil.disk_usage(base).free//GIB
+    need(pc >= overhead + gpt.MIN_GIB,
+         f"电脑保存位置至少要有 {overhead+gpt.MIN_GIB} GiB 可用，请点「更改位置」换盘。")
+    maximum = min(limit, pc-overhead)
+    send('capacity', dev.hardware.label, free//GIB, gpt.RESERVE, gpt.MIN_GIB, maximum, pc, overhead)
+    value = sys.stdin.readline().strip()
+    need(value.isascii() and value.isdecimal(), "已取消空间分配，未修改平板")
+    gib = int(value)
+    need(gpt.MIN_GIB <= gib <= maximum, "所选容量超出本次可用范围")
+    geom.require_space(gib, dev.free())
+    return gib
+
+
+def route(pair, gib=None):
     if gpt.inspect(pair):
         return 'install'
-    device.confirm('这是尚未分区的平板。首次安装需从 Android 数据区划出 64 GiB，修改 GPT，可能丢失全部数据或无法开机。\n\n只有已另行备份个人文件、确认能手动进入 Bootloader Fastboot 并有救援途径，才选择首次分区。', 'FIRST')
+    need(type(gib) is int and gib >= gpt.MIN_GIB, "尚未选择安装容量")
+    device.confirm(f'这是尚未分区的平板。首次安装需从 Android 数据区划出 {gib} GiB，修改 GPT，可能丢失全部数据或无法开机。\n\n只有已另行备份个人文件、确认能手动进入 Bootloader Fastboot 并有救援途径，才选择首次分区。', 'FIRST')
     return 'partition'
 
 def main(config):
@@ -71,7 +96,6 @@ def main(config):
         send('done','请只复制 apps 文件夹到平板，打开其中的「安装所选工具」。私钥留在电脑。')
         return
     if mode=='auto':
-        need(shutil.disk_usage(base).free>=90*GIB,'完整安装需要约 90 GiB 工作空间，请换一个磁盘。')
         args.source=locate(source) if source else None
     send('stage','检查平板 · 请允许 USB 调试和 root')
     if not (base/'downloads'/'adb.zip').is_file():
@@ -85,27 +109,35 @@ def main(config):
     pair=dev.probe()
     current=dev.bootsum()
     exists=gpt.inspect(pair)
+    if not exists:
+        dev.read_fs(gpt.layout(pair).userdata)
     if mode=='check':
-        send('done',('已识别 64 GiB Linux 分区' if exists else '已识别原始分区，首次安装涉及高风险分区')+
-             ('。原厂引导匹配。' if current==STOCK else '。当前引导与基准原厂镜像不同，安装需另核对备份。'))
+        send('done',dev.hardware.label+"。"+flash.check_space(dev,pair)+
+             ('原厂引导匹配。' if current==STOCK else '引导与原厂不同，安装需核对备份。'))
         return
-    args.mode=route(pair)
+    need(exists or current==STOCK,'原厂引导不匹配，拒绝首次分区')
+    if exists:
+        args.size_gib=gpt.layout(pair).gib
+        send('stage',f"{dev.hardware.label} · 沿用已有 {args.size_gib} GiB 分区")
+    else:
+        args.size_gib=capacity(dev,pair,base,not args.source)
+    flash.require_pc(base, args.size_gib)
+    args.mode=route(pair,args.size_gib)
     if current!=STOCK:
-        need(exists,'原厂引导不匹配，拒绝首次分区')
         args.stock=original()
     selected=profile(args.source) if args.source else RELEASE
     if selected==RELEASE:
         flash.confirm_release()
         if not args.source:
             send('stage','从 GitHub 下载并校验 Armada OS v0.2')
-            args.source=release.download(base,install=True)
+            args.source=release.download(base,install_gib=args.size_gib)
     send('stage','核对系统文件并备份平板')
     def setup():
         send('stage','准备安装工具 · 首次联网下载可能需要几分钟')
         portable.prepare(base,'full',items)
         send('stage','制作这台平板专用的系统镜像')
     flash.execute(args,items_selected=items,notify=work_ready,request_stock=original,prepare_tools=setup,
-                  expected_device=(dev.serial,pair,current),approved_source=selected)
+                  expected_device=(dev.serial,pair,current,dev.hardware),approved_source=selected)
     send('done','已完成安装。重启时用音量键选择系统，短按电源确认。请妥善保存 backup。')
 
 if __name__=='__main__':

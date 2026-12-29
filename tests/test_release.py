@@ -113,6 +113,6 @@ class DownloadTests(unittest.TestCase):
             execute.assert_not_called()
             ask.return_value = True
             worker.main(cfg)
-            get.assert_called_once_with(self.base, install=True)
+            get.assert_called_once_with(self.base, install_gib=64)
             self.assertEqual(execute.call_args.kwargs["approved_source"], common.RELEASE)
             self.assertEqual(execute.call_args.args[0].source, self.base)

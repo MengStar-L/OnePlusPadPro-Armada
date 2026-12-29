@@ -22,13 +22,7 @@ jobs:
           done
       - name: Cross-compile helper templates without devices
         run: |
-          export GOARCH=arm64 GOOS=linux CGO_ENABLED=0
-          go build -o "$RUNNER_TEMP/writer" installer/writer.go
-          go build -o "$RUNNER_TEMP/shrink" partition/shrink.go
-          cp partition/layout.go "$RUNNER_TEMP/"
-          cd "$RUNNER_TEMP"
-          printf 'package main\nconst oldP,oldS,newP,newS="","","",""\n' > stub.go
-          go build -o layout layout.go stub.go
+          python3 -IB tests/compile_helpers.py
 
   windows:
     runs-on: windows-latest

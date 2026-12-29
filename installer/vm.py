@@ -1,6 +1,7 @@
 """QEMU has a synthetic disk only. No network, physical devices or USB."""
 
 from common import *
+from gpt import MIN_GIB
 from initramfs import archive, cpio
 import gzip
 from concurrent.futures import ThreadPoolExecutor
@@ -46,7 +47,9 @@ def tools(host):
     return sums
 
 
-def customize(work, host, ident, bundle, sources):
+def customize(work, host, ident, bundle, sources, target):
+    need(target.ident == ident and target.gib >= MIN_GIB, "目标分区不匹配")
+    sectors = str(target.gib * GIB // 512)
     linux_id(ident)
     disk = checked(work / "root.ext4")
     need("," not in str(disk) and disk.stat().st_size == raw_size(sources), "构建路径/尺寸不正确")
@@ -54,7 +57,7 @@ def customize(work, host, ident, bundle, sources):
     sums = tools(host)
     exe = Path(tool("qemu-system-x86_64"))
     sysdir = ROOT / "system"
-    a = archive(host, (sysdir / "init.sh").read_text())
+    a = archive(host, (sysdir / "init.sh").read_text().replace("@LINUX_SECTORS@", sectors))
 
     def add(name, data):
         for folder in reversed(Path(name).parents):
@@ -73,6 +76,8 @@ def customize(work, host, ident, bundle, sources):
                 "kit/" + f.name,
                 f.read_bytes()
                 .replace(b"@KERNEL@", kernel.encode())
+                .replace(b"@LINUX_START@", str(target.start * 8).encode())
+                .replace(b"@LINUX_SECTORS@", sectors.encode())
                 .replace(b"@UUID@", ident.encode())
                 .replace(b"@DISPLAY@", str(uuid.uuid4()).encode()),
             )
@@ -82,7 +87,7 @@ def customize(work, host, ident, bundle, sources):
     init = work / "alpine.cpio.gz"
     init.write_bytes(gzip.compress(cpio(a), compresslevel=1, mtime=0))
     with disk.open("r+b") as f:
-        f.truncate(64 * GIB)
+        f.truncate(target.gib * GIB)
     flags = ["-L", str(exe.parent / "share")] if (exe.parent / "share").is_dir() else []
     args = [
         "-machine",

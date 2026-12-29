@@ -65,7 +65,7 @@ class Assistant {
         string ver=Detect(source);
         bool tested=ver.StartsWith("#53"), older=ver.StartsWith("v0.2");
         bool cached=Detect(Cache).StartsWith("v0.2");
-        T("Version").Text=tested?"Linux 7.4 · 已通过实机启动测试":
+        T("Version").Text=tested?"Linux 7.4 · 已在 12 + 256 GB 上启动":
             ver!=""?(older?"Linux 7.3":"Linux 7.4")+" 实验版 · 尚未实机验证":
             source==""?"已有安装包，选择文件夹":"未找到完整的安装包";
         T("Version").ToolTip=ver==""?null:ver;
@@ -89,13 +89,13 @@ class Assistant {
         T("WorkLabel").Text=apps?"工具包保存位置":local?"电脑上的备份和临时文件":"电脑上的安装包和备份";
         T("Work").Text=work;
         T("Work").ToolTip=work;
-        int required=local||cached?90:96;
+        int extra=local||cached?26:32;
         try{
             var d=new DriveInfo(IOPath.GetPathRoot(work));
             long free=d.AvailableFreeSpace>>30;
-            bool low=!apps && free<required;
+            bool low=!apps && free<24+extra;
             T("Space").Text=d.Name.Substring(0,1)+" 盘可用 "+free+" GiB"+
-                (apps?"":" · 建议预留 "+required+" GiB")+(low?"，建议换盘":"");
+                (apps?"":" · 需预留所选容量 + "+extra+" GiB")+(low?"，建议换盘":"");
             T("Space").Foreground=Color(low?"#AB3819":"#52657F");
         }catch(IOException){
             T("Space").Text="无法读取磁盘，请更改位置";
@@ -129,12 +129,94 @@ class Assistant {
         B("Start").Content=apps?"生成工具包":"检查并继续";
         T("Status").Foreground=Color("#37516C");
         T("Hint").Text=apps?"无需连接平板或重装系统。选择工具，生成后将 apps 文件夹复制到 Armada。":"请先备份个人资料，在已解锁、已 root 的 ColorOS 中开启 USB 调试。分区、重装或写入引导可能导致数据丢失或无法开机。";
-        T("Status").Text=apps?"常用三项可以离线打包。":"连接平板后，点「检查并继续」。写入前会单独确认。";
+        T("Status").Text=apps?"常用三项可以离线打包。":"点「检查并继续」自动识别配置。首次安装可选空间，重装沿用原大小。";
         U("Open").Visibility=Visibility.Collapsed;
     }
 
+    // The worker checks the same bounds independently after the dialog returns.
+    string ChooseCapacity(string[] parts){
+        int free=int.Parse(parts[2]),reserve=int.Parse(parts[3]),min=int.Parse(parts[4]);
+        int max=int.Parse(parts[5]),pc=int.Parse(parts[6]),extra=int.Parse(parts[7]);
+        if(min<1 || max<min || max>free-reserve || max>pc-extra)return "";
+        var d=new Window{Title="首次安装 · 空间分配",Owner=w,Width=520,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner,SizeToContent=SizeToContent.Height,
+            ResizeMode=ResizeMode.NoResize,Background=Brushes.White,FontFamily=w.FontFamily,
+            FontSize=14,Foreground=Color("#17253D"),MaxHeight=SystemParameters.WorkArea.Height-12};
+        var box=new StackPanel{Margin=new Thickness(24,20,24,20)};
+        var title=new TextBlock{Text="给 Armada OS 分配多少空间？",FontWeight=FontWeights.Bold,FontSize=20};
+        box.Children.Add(title);
+        box.Children.Add(new TextBlock{Text=parts[1],Foreground=Color("#52657F"),Margin=new Thickness(0,5,0,18)});
+        var card=new StackPanel();
+        var top=new DockPanel();
+        var input=new TextBox{Width=82,Padding=new Thickness(6,4,6,4),FontSize=18,
+            FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Center,MaxLength=6,
+            Background=Brushes.White,BorderBrush=Color("#98B6F4"),BorderThickness=new Thickness(1)};
+        System.Windows.Automation.AutomationProperties.SetName(input,"Armada OS 空间，单位 GiB");
+        var unit=new TextBlock{Text="GiB",Margin=new Thickness(6,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        DockPanel.SetDock(unit,Dock.Right);DockPanel.SetDock(input,Dock.Right);
+        top.Children.Add(unit);top.Children.Add(input);
+        top.Children.Add(new TextBlock{Text="平板当前可用 "+free+" GiB",FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+        card.Children.Add(top);
+        var slider=new Slider{Minimum=min,Maximum=max,TickFrequency=1,IsSnapToTickEnabled=true,
+            SmallChange=1,LargeChange=8,Margin=new Thickness(0,14,0,2),IsEnabled=max>min};
+        System.Windows.Automation.AutomationProperties.SetName(slider,"分配给 Armada OS 的空间");
+        card.Children.Add(slider);
+        var limits=new DockPanel();
+        var hi=new TextBlock{Text="最多 "+max+" GiB",Foreground=Color("#52657F"),FontSize=12};
+        DockPanel.SetDock(hi,Dock.Right);
+        limits.Children.Add(hi);
+        limits.Children.Add(new TextBlock{Text="最少 "+min+" GiB",Foreground=Color("#52657F"),FontSize=12});
+        card.Children.Add(limits);
+        var result=new TextBlock{FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,16,0,0),TextWrapping=TextWrapping.Wrap};
+        card.Children.Add(result);
+        box.Children.Add(new Border{Background=Color("#F0F5FE"),CornerRadius=new CornerRadius(10),
+            Padding=new Thickness(16),Child=card});
+        var detail=new TextBlock{Margin=new Thickness(0,15,0,0),TextWrapping=TextWrapping.Wrap,
+            Foreground=Color("#52657F"),FontSize=13,LineHeight=22};
+        box.Children.Add(detail);
+        box.Children.Add(new TextBlock{Text="这一步只选择容量。修改分区表前会再次确认。",
+            Foreground=Color("#875217"),Margin=new Thickness(0,12,0,0),TextWrapping=TextWrapping.Wrap,FontSize=13});
+        var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,20,0,0)};
+        var cancel=new Button{Content="取消",IsCancel=true};
+        var next=new Button{Content="使用此容量",FontWeight=FontWeights.SemiBold,Background=Color("#2554CD"),
+            Foreground=Brushes.White,Margin=new Thickness(10,0,0,0)};
+        cancel.Style=next.Style=(Style)w.FindResource(typeof(Button));
+        row.Children.Add(cancel);row.Children.Add(next);box.Children.Add(row);
+        d.Content=new ScrollViewer{Content=box,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        bool syncing=false;
+        slider.ValueChanged+=(s,e)=>{if(!syncing)input.Text=((int)Math.Round(slider.Value)).ToString();};
+        input.TextChanged+=(s,e)=>{
+            int size;
+            bool valid=int.TryParse(input.Text,System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,out size) && size>=min && size<=max;
+            next.IsEnabled=valid;
+            if(valid){syncing=true;slider.Value=size;syncing=false;}
+            result.Foreground=Color(valid?"#1649B9":"#A73F1D");
+            result.Text=valid?"分配后，ColorOS 预计还剩 "+(free-size)+" GiB 可用":
+                "请输入 "+min+" 到 "+max+" 之间的整数。";
+            detail.Text="为 ColorOS 和临时安装包预留 "+reserve+" GiB。"+
+                (max<free-reserve?"当前上限受电脑磁盘空间限制，可取消后更改保存位置。":"")+
+                (valid?"\n电脑可用 "+pc+" GiB，本次预计需要 "+(size+extra)+" GiB。":"");
+        };
+        input.Text=Math.Min(max,64).ToString();
+        next.Click+=(s,e)=>d.DialogResult=true;
+        if(smoke){
+            d.ShowInTaskbar=false;d.Opacity=0;
+            d.Loaded+=(s,e)=>{
+                input.Text=(max+1).ToString();bool ok=!next.IsEnabled;
+                input.Text=(min-1).ToString();ok=ok && !next.IsEnabled;
+                input.Text="25.5";ok=ok && !next.IsEnabled;
+                input.Text=min.ToString();ok=ok && next.IsEnabled && slider.Value==min;
+                slider.Value=max;
+                d.DialogResult=ok && next.IsEnabled && input.Text==max.ToString();
+            };
+        }
+        return d.ShowDialog()==true && next.IsEnabled?int.Parse(input.Text).ToString():"";
+    }
+
     bool Confirm(string key,string msg){
-        var risk=new Dictionary<string,string>{{"FIRST","进入首次分区流程"},{"SHRINK OPD2404 64","我已备份并有恢复途径"},
+        if(key.StartsWith("SHRINK OPD2404 "))key="SHRINK";
+        var risk=new Dictionary<string,string>{{"FIRST","进入首次分区流程"},{"SHRINK","我已备份并有恢复途径"},{"EXPERIMENTAL SIZE","了解未实测风险"},
             {"COMMIT GPT","缩小数据区并改写分区表"},{"ERASE LINUX","清空 Linux 并安装"},{"FLASH BOOT_A","覆盖 boot_a"},{"EXPERIMENTAL 54","接受实验版本"},{"EXPERIMENTAL 73","使用 7.3 实验版"}};
         if(key=="SDK"){
             var choice=MessageBox.Show(w,msg+"\n\n是 = 同意并下载，否 = 仅打开许可页面，取消 = 停止。","Android SDK",MessageBoxButton.YesNoCancel,MessageBoxImage.Question,MessageBoxResult.Cancel);
@@ -187,7 +269,10 @@ class Assistant {
         }
         var parts=Json.Deserialize<string[]>(line.Substring(2));
         string kind=parts[0],value=parts[1];
-        if(kind=="ask"){
+        if(kind=="capacity"){
+            T("Status").Text="选择分配给 Armada OS 的空间";
+            Send(p,ChooseCapacity(parts));
+        }else if(kind=="ask"){
             T("Status").Text="等待你确认下一步";
             Send(p,Confirm(value,parts[2])?"OK":"CANCEL");
         }else if(kind=="stock"){
@@ -294,8 +379,10 @@ class Assistant {
             ((RadioButton)U("Auto")).IsChecked=true;
             bool switched=!Local && U("GetImage").IsVisible && !U("Browse").IsVisible;
             ((RadioButton)U("Local")).IsChecked=true;
-            if(!switched || !Local || source!=work || U("GetImage").IsVisible || !U("Browse").IsVisible){
-                Fail("安装包来源切换异常");w.Close();return;
+            if(ChooseCapacity(new[]{"capacity","模拟设备","127","16","24","81","113","32"})!="81" ||
+               ChooseCapacity(new[]{"capacity","模拟设备","40","16","24","24","113","32"})!="24" ||
+               !switched || !Local || source!=work || U("GetImage").IsVisible || !U("Browse").IsVisible){
+                Fail("安装包来源或容量选择异常");w.Close();return;
             }
             Pick("");
             Tab(true);

@@ -14,13 +14,17 @@
 
 ## 安装双系统
 
-仅支持 **国行 OPD2404 · 12 + 256 GB · ColorOS 17.0.0.101(CN01)**。需已解锁、已 root、能进入 Bootloader Fastboot，电脑使用 Windows x64 并预留 96 GiB。
+适用于 **国行 OPD2404 · ColorOS 17.0.0.101(CN01)**，需已解锁、已 root、能进入 Bootloader Fastboot。使用 Windows x64 电脑。
 
 1. 双击 **Armada-Setup.exe**。没有安装包就选 **自动下载**，已有完整安装包就选 **使用本地文件**。
 2. 在 ColorOS 开启 USB 调试，连接电脑，勾选想装的小工具。
-3. 点 **检查并继续**。助手会检查平板、下载缺少的文件、备份关键分区，写入前会单独确认。
+3. 点 **检查并继续**，助手会自动识别内存和存储。第一次安装可拖动滑块或输入容量，已有 Armada 分区则沿用原大小。写入前会单独确认。
+
+**分多少合适？** 默认选 64 GiB，空间不足时自动调低，最少 24 GiB。助手会给 ColorOS 和临时安装包留出 16 GiB，并检查电脑空间。比如平板剩 91 GiB，电脑空间充足时最多可分 75 GiB。[容量与安全说明](docs/partition.md)
 
 > [!IMPORTANT]
+> **实机记录为 12 + 256 GB、划出 64 GiB。** 12 + 512 GB、16 + 512 GB 等配置仅做过模拟检查，尚未验证实机启动。能否安装还取决于分区布局、文件系统和原厂引导。
+>
 > 自动下载来自 [Caihong v0.2](https://github.com/Osilvfe/caihong-linux-rootfs/releases/tag/v0.2)，约 **5.23 GiB**，使用 **Linux 7.3 实验版**，仅通过电脑离线验证。实机使用的是 **7.4 #53**，助手找到这套文件时会自动选中，无需重新下载。[版本与下载帮助](docs/images.md)
 
 > [!WARNING]
