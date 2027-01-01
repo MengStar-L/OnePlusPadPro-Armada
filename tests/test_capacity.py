@@ -53,7 +53,8 @@ class Sizes(unittest.TestCase):
 
     @patch("device.single",return_value="test-device")
     def test_probe_variants_without_usb(self, single):
-        for ram,blocks,dm,linux in [(12,LAST+1,46,64),(12,BIG,72,0),(16,BIG,70,129)]:
+        for ram,blocks,dm,linux,slot in [(12,LAST+1,46,64,device.Slot.A),
+                                        (12,BIG,72,0,device.Slot.B),(16,BIG,70,129,device.Slot.B)]:
             pair = synthetic(blocks-1)
             if linux:
                 pair = gpt.prepare(pair,ID,linux)
@@ -62,11 +63,11 @@ class Sizes(unittest.TestCase):
             dev.serial="test-device"
             dev.sectors=Mock(return_value=pair)
             values = [
-                "OPD2404_17.0.0.101(CN01)\n_a\n1","0",
-                'androidboot.vbmeta.device_state = "unlocked"\nandroidboot.slot_suffix = "_a"\n'
+                f"OPD2404_17.0.0.101(CN01)\n{slot.suffix}\n1","0",
+                f'androidboot.vbmeta.device_state = "unlocked"\nandroidboot.slot_suffix = "{slot.suffix}"\n'
                 'androidboot.boot_devices = "soc/1d84000.ufshc"',
-                f"MemTotal: {(ram-1)*1024**2} kB","91","UFS_TEST\nA010","/dev/block/sde13",
-                *[f"Parcel(00000000 {v:08x})" for v in (0,0,0,1,1)],"0",
+                f"MemTotal: {(ram-1)*1024**2} kB","91","UFS_TEST\nA010",slot.node,
+                *[f"Parcel(00000000 {v:08x})" for v in (slot.index,slot.index,2,0,1,1)],"0",
                 f"/dev/block/dm-{dm} /data f2fs rw,seclabel 0 0","/dev/block/sda14",
                 f"8:0 {gpt.DATA*8} {geom.userdata*8} {geom.userdata*8} userdata","sda14",
             ]
@@ -76,12 +77,30 @@ class Sizes(unittest.TestCase):
                 values.append("")
             dev.shell=Mock(side_effect=values)
             self.assertEqual(dev.probe(),pair)
+            self.assertIs(dev.slot,slot)
+            self.assertIn("by-name/"+slot.boot,dev.shell.call_args_list[6].args[0])
+            for index in (11,12):
+                self.assertTrue(dev.shell.call_args_list[index].args[0].endswith(f" i32 {slot.index}"))
             self.assertEqual(dev.hardware.ram,ram)
             self.assertEqual(dev.hardware.storage,256 if blocks==LAST+1 else 512)
             self.assertEqual(dev.dm,f"dm-{dm}")
-            self.assertIn(f"/sys/block/dm-{dm}/slaves",dev.shell.call_args_list[16].args[0])
+            self.assertIn(f"/sys/block/dm-{dm}/slaves",dev.shell.call_args_list[17].args[0])
             dev.shell=Mock(side_effect=[*values[:5],"WRONG A010",*values[6:]])
             self.assertRaises(ValueError,dev.probe)
+            other = device.Slot.A if slot is device.Slot.B else device.Slot.B
+            for index, change in [
+                (0,values[0].replace(slot.suffix,other.suffix)),
+                (2,values[2].replace(slot.suffix,other.suffix)),
+                (2,values[2]+'\nandroidboot.slot_suffix = "_a"'),
+                (6,other.node),(7,f"Parcel(00000000 {other.index:08x})"),
+                (8,f"Parcel(00000000 {other.index:08x})"),(9,"Parcel(00000000 00000001)"),
+                (10,"Parcel(00000000 00000003)"),(11,"Parcel(00000000 00000000)"),
+                (12,"Parcel(00000000 00000000)"),(13,"1")]:
+                changed=values.copy()
+                changed[index]=change
+                dev.shell=Mock(side_effect=changed)
+                self.assertRaises(ValueError,dev.probe)
+                self.assertIs(dev.slot,slot)
 
     def test_unknown_and_impossible_sizes(self):
         for blocks in (0,10,80000000,1<<40):
@@ -144,6 +163,7 @@ class Sizes(unittest.TestCase):
              patch.object(worker.shutil,"disk_usage",return_value=Mock(free=200*GIB)):
             dev=make.return_value
             dev.hardware=device.Hardware(16,512,"TEST","01")
+            dev.slot=device.Slot.B
             dev.probe.return_value=old
             dev.bootsum.return_value=STOCK
             dev.free.return_value=160*GIB
@@ -157,6 +177,7 @@ class Sizes(unittest.TestCase):
             download.assert_called_once_with(Path(d).resolve(),install_gib=129)
             request=execute.call_args.args[0]
             self.assertEqual((request.mode,request.size_gib),("partition",129))
+            self.assertIs(execute.call_args.kwargs["expected_device"][-1],device.Slot.B)
             dev.backup.assert_not_called()
 
     def test_space_loss_after_final_consent(self):
@@ -184,6 +205,7 @@ class Sizes(unittest.TestCase):
         layout=gpt.layout(pair)
         dev=object.__new__(device.Device)
         dev.serial,dev.fastpath="ABC","fake"
+        dev.slot=device.Slot.A
         dev.adb=Mock()
         values={"product":"pineapple","current-slot":"a","unlocked":"yes","is-userspace":"no",
                 "slot-successful:a":"yes","slot-unbootable:a":"no","snapshot-update-status":"none",

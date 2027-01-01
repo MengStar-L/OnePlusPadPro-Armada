@@ -41,7 +41,7 @@ func check() {
 	ok(e)
 	need(len(files) == 0, "mapped")
 	need(!strings.Contains(get("/proc/self/mountinfo"), " 8:15 "), "mounted")
-	need(strings.Contains(get("/proc/bootconfig"), "androidboot.slot_suffix = \"_a\""), "slot")
+	need(runningSlot(get("/proc/bootconfig")), "slot")
 }
 func disk(write bool) int {
 	flags := syscall.O_RDONLY

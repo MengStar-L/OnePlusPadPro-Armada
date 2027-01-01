@@ -2,7 +2,7 @@
 
 from common import *
 import gpt, base64, time
-from device import confirm
+from device import Slot, confirm
 
 
 def compile_go(work, name, *paths):
@@ -31,13 +31,14 @@ def compile_go(work, name, *paths):
     return binary
 
 
-def helpers(work, remote, info, target_pair, hardware, old=None, fs=None):
+def helpers(work, remote, info, target_pair, hardware, slot, old=None, fs=None):
+    need(isinstance(slot, Slot), "写入器缺少已检测的启动槽")
     target = gpt.layout(target_pair)
     need(target.ident and target.gib == info["gib"] and hardware.storage == gpt.storage_gb(target.blocks),
          "写入器分区大小不符")
     def fingerprint(pair):
         return hashlib.sha256(b"".join(pair)).hexdigest()
-    constants = dict(diskBlocks=target.blocks, dataStart=gpt.DATA, gib=target.gib,
+    constants = dict(diskBlocks=target.blocks, dataStart=gpt.DATA, gib=target.gib, bootSuffix=slot.suffix,
                      ufsModel=hardware.model, ufsRev=hardware.revision,
                      beforeSHA=fingerprint(old) if old else "", afterSHA=fingerprint(target_pair))
     if old:
@@ -165,6 +166,7 @@ def install_root(dev, work, path, pair, previous, info, files, ident):
     need(gib == info["gib"], "安装包大小和目标分区不符")
     need(dev.free() > info["bytes"] + 6 * GIB, "Android 可用空间不足，请为安装包及系统留出空间")
     confirm(f"将完整覆盖 {gib} GiB 的 linux 分区，包括旧系统、游戏和存档。", "ERASE LINUX")
+    dev.probe(pair, previous)
     need(dev.free() > info["bytes"] + 6 * GIB, "Android 可用空间已经变化")
     staged = {"writer.arm64": files["writer.arm64"], "armada.opd": info["sha256"]}
     stage(dev, work, path, staged)
@@ -210,7 +212,11 @@ def install_root(dev, work, path, pair, previous, info, files, ident):
 
 
 def menu(dev, work, pair, previous, meta):
+    slot = dev.slot
+    need(meta.get("slot") == slot.value, "菜单与设备本次启动槽不符")
     need(gpt.inspect(pair) == meta["partuuid"], "菜单目标错误")
+    need(meta.get("live_boot_sha256") == previous == STOCK and meta.get("retained") is False,
+         "仅允许安装从本次现场原厂 boot 构建的菜单")
     temp, perm = work / "temporary.img", work / "boot.img"
 
     def check():
@@ -218,39 +224,48 @@ def menu(dev, work, pair, previous, meta):
             sha(checked(temp)) == meta["image_sha256"] and sha(checked(perm)) == meta["signed"],
             "引导文件已变化",
         )
-        need(sha(checked(work / "backup/boot_a.img")) == previous, "旧引导备份不匹配")
+        folder = work / "backup"
+        need(dev.slot is slot and sha(checked(folder / slot.filename)) == previous
+             and json.loads(checked(folder / "slot.json").read_text(encoding="utf-8")) == slot.record(previous),
+             "当前槽与引导备份不匹配")
         dev.probe(pair, previous)
 
     for system, token in [("ColorOS", "COLOROS"), ("Armada OS", "ARMADA")]:
-        check()
         confirm(
-            "将从内存临时启动菜单。请选择 " + system + " 并短按电源确认。若出现黑屏或卡住，请停止。",
+            f"当前 {slot.name} 槽，将从内存临时启动菜单。请选择 {system} 并短按电源确认。"
+            "若没有出现菜单、黑屏或卡住，请停止。",
             "TEST " + token,
         )
+        check()
         dev.fastboot(pair)
-        need(sha(temp) == meta["image_sha256"], "临时文件已改变")
+        need(sha(checked(temp)) == meta["image_sha256"], "临时文件已改变")
+        dev.verify_fastboot_slot()
         reply = dev.fb("boot", temp, timeout=120)
         need("Booting" in reply and reply.count("OKAY") >= 2, "临时启动命令未确认")
         if system == "Armada OS":
             print("确认桌面及触控正常后从 KDE 重启，松开按键回 ColorOS。")
-        confirm("仅当已成功进入 " + system + " 且已回到 ColorOS 才继续。", token + " OK")
+        confirm("仅当看到菜单、已成功选择并进入 " + system + " 且已回到 ColorOS 才继续。", token + " OK")
         dev.wait_android(pair, previous)
     check()
     confirm(
-        "最后一步会覆盖 boot_a，可能无法开机。请确认两套系统均测试成功，并保留 backup/boot_a.img。",
-        "FLASH BOOT_A",
+        f"本次只覆盖当前 {slot.name} 槽的 {slot.boot}，可能无法开机。"
+        f"请确认两套系统均测试成功，并保留 backup/{slot.filename}。",
+        "FLASH " + slot.boot.upper(),
     )
+    check()
     dev.fastboot(pair)
-    need(sha(perm) == meta["signed"], "AVB 文件已改变")
+    need(sha(checked(perm)) == meta["signed"], "AVB 文件已改变")
+    dev.verify_fastboot_slot()
     save(work / "boot-started.json", meta)
-    result = dev.fb("flash", "boot_a", perm, timeout=180)
+    result = dev.fb("flash", slot.boot, perm, timeout=180)
+    writing = f"Writing '{slot.boot}'"
     need(
-        "Writing 'boot_a'" in result and "OKAY" in result.split("Writing 'boot_a'")[-1],
+        result.count(writing) == 1 and "OKAY" in result.split(writing)[-1],
         "请停留在 Fastboot 检查引导",
     )
-    need("current-slot: a" in dev.fb("getvar", "current-slot"), "槽位异常")
+    dev.verify_fastboot_slot()
     print("请让默认项进入 ColorOS。")
     dev.fb("reboot")
     dev.wait_android(pair, meta["signed"])
     save(work / "boot-ok.json", meta)
-    print("ColorOS 启动成功，完整 boot_a 回读一致。")
+    print(f"ColorOS 启动成功，完整 {slot.boot} 回读一致。")

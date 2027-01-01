@@ -1,14 +1,18 @@
 """Local ARM64 menu build, reversible Android payload and local AVB signature."""
 
 from common import *
-import struct, re
+import struct, re, tempfile
+from device import BOOT_BYTES, Slot
 
 B = ROOT / "boot"
 lib = B / "third_party/libfdt"
 sys.path.insert(0, str(B))
-from lettering import write_font
-
 ARG = b"opdshim.v=wait4"
+# SHA-256 of the supported v4 header page plus the exact unpadded Android kernel.
+# This checks a restored payload, never supplies any boot bytes.
+ANDROID_PAYLOAD = "5fbf6a65fc82a559b64095cb42a1d3a5ca528c4bde9fde9ff6c3d5cb37043c12"
+MANIFEST = (0x464D504B, 0, 1, 4, 0, 10000)
+SAVED_WORDS = (0, 16, 32, 40, 48)
 
 
 def digest(x):
@@ -33,7 +37,7 @@ def u32(b, o):
 
 
 def stock(f):
-    need(sha(checked(f)) == STOCK, "boot_a 与测试版本不匹配")
+    need(sha(checked(f)) == STOCK, "本机 boot 与已适配版本不匹配")
     with f.open("rb") as b:
         h = b.read(4096)
         k = b.read(u32(h, 8))
@@ -45,7 +49,42 @@ def stock(f):
         and not any(h[44:4096])
     )
     assert len(k) == 35899904 and u64(k, 16) == 37683200
+    need(digest(h + k) == ANDROID_PAYLOAD, "原厂 Android 启动载荷不匹配")
     return h, k
+
+
+def restore_android(blob):
+    """Recover the Android header and kernel from our R4 format, never a second shim."""
+    error = "当前 boot 不是受支持的双系统菜单，已停止。请保留现场备份。"
+    need(len(blob) >= 4096 + 64 and blob[:8] == b"ANDROID!" and u32(blob, 40) == 4
+         and blob[44:4096] == ARG.ljust(4052, b"\0"), error)
+    image = memoryview(blob)[4096:]
+    mo, ms, shim = struct.unpack_from("<QQQ", image, 32)
+    need(len(image) == u32(blob, 8) == u64(image, 16) and ms >= 116
+         and 64 <= shim < mo and mo + ms <= len(image)
+         and struct.unpack_from("<IHHIII", image, mo) == MANIFEST, error)
+    start, length, kind = struct.unpack_from("<QQI", image, mo + 60)
+    need(start == 0 and kind == 1 and 64 <= length <= shim, error)
+    header, kernel = bytearray(blob[:4096]), bytearray(image[:length])
+    struct.pack_into("<I", header, 8, length)
+    header[44:44 + len(ARG)] = bytes(len(ARG))
+    for i, pos in enumerate(SAVED_WORDS):
+        struct.pack_into("<Q", kernel, pos, u64(image, mo + 20 + 8 * i))
+    need(digest(header + kernel) == ANDROID_PAYLOAD, "菜单内的 Android 内核或启动头不匹配，禁止重装")
+    return bytes(header), bytes(kernel)
+
+
+def installed_payload(f):
+    with checked(f).open("rb") as fd:
+        need(f.stat().st_size == BOOT_BYTES, "当前 boot 备份长度错误")
+        fd.seek(-64, 2)
+        footer = fd.read(64)
+        length, offset, size = struct.unpack_from(">QQQ", footer, 12)
+        need(footer.startswith(b"AVBf") and 4096 < length == offset < 100 * 1024**2
+             and length % 4096 == 0 and 0 < size <= BOOT_BYTES - offset - 64,
+             "当前 boot 不符合已安装菜单的格式")
+        fd.seek(0)
+        return fd.read(length)
 
 
 def payloads(source):
@@ -71,7 +110,9 @@ def payloads(source):
     return k, d
 
 
-def compile_shim(W, cache, k, ident, upstream_73=False):
+def compile_shim(W, cache, k, ident, upstream_73=False, *, compare_r4=False):
+    from lettering import write_font
+
     mark = cache / "armada-mark-white.svg"
     digest = "ee27cf5a201b9c8240ed540f676d31be4ee7e27688fe62c08ced54bb1050711b"
     if not mark.exists():
@@ -103,6 +144,7 @@ def compile_shim(W, cache, k, ident, upstream_73=False):
         "-DOPD_KSIZE=" + str(len(k)),
         "-DOPD_KRUNTIME=" + str(u64(k, 16)),
         "-D" + kind.upper(),
+        *(["-DOPD_COMPARE_R4"] if compare_r4 else []),
         *(["-DOPD_V02"] if upstream_73 else []),
         "-target",
         "aarch64-freestanding-none",
@@ -147,8 +189,8 @@ def compile_shim(W, cache, k, ident, upstream_73=False):
     return raw
 
 
-def make(f, source, raw):
-    h, base = stock(f)
+def make(android, source, raw):
+    h, base = android
     k, tree = payloads(source)
     shim = raw.ljust(65536, b"\0")
     assert len(shim) == 65536
@@ -157,7 +199,7 @@ def make(f, source, raw):
     dt = align(off + max(len(k), u64(k, 16)), 65536)
     mo = dt + 262144
     man = struct.pack(
-        "<IHHIII5Q", 0x464D504B, 0, 1, 4, 0, 10000, *(u64(base, o) for o in (0, 16, 32, 40, 48))
+        "<IHHIII5Q", *MANIFEST, *(u64(base, o) for o in SAVED_WORDS)
     )
     man += (
         entry(0, len(base), 1, 5, 21, b"ColorOS")
@@ -179,20 +221,16 @@ def make(f, source, raw):
     return bytes(hdr) + img
 
 
-def verify(blob, f, source, raw):
-    h, k = stock(f)
+def verify(blob, android, source, raw):
+    h, k = android
     alt, d = payloads(source)
-    assert blob == make(f, source, raw)
+    assert blob == make(android, source, raw)
     assert blob[:8] == h[:8] and blob[12:44] == h[12:44] and blob[44:4096] == ARG.ljust(4052, b"\0")
     image = blob[4096:]
     mo, ms, s = struct.unpack_from("<QQQ", image, 32)
     assert len(image) == u32(blob, 8) == u64(image, 16) < 100 * 1024**2
     assert u32(image, 0) == 0x94000000 + s // 4 and (u32(image, 4) >> 26) == 5
-    assert struct.unpack_from("<IHHIII", image, mo) == (0x464D504B, 0, 1, 4, 0, 10000)
-    restored = bytearray(image[: len(k)])
-    for i, pos in enumerate((0, 16, 32, 40, 48)):
-        struct.pack_into("<Q", restored, pos, u64(image, mo + 20 + 8 * i))
-    assert restored == k
+    need(restore_android(blob) == android, "构建后无法逐字节还原原始 Android 引导")
     cur = mo + 60
     entries = []
     for j in range(4):
@@ -213,7 +251,7 @@ def verify(blob, f, source, raw):
         "image_sha256": digest(blob),
         "size": len(blob),
         "boot_header": 4,
-        "stock_boot_sha256": STOCK,
+        "android_payload_sha256": digest(h + k),
         "shim_offset": s,
         "linux_offset": off,
         "dt_offset": dt,
@@ -255,16 +293,55 @@ def details(f):
     return re.search("Salt: +([a-f0-9]+)", t)[1], fields
 
 
-def build(work, cache, source, original, ident):
+def build(work, cache, source, original, ident, *, live_sha=None, slot=None):
     tool("openssl")
     need(
         sha(avbtool) == "e5a664a38db623da00f080219bc0ee60a640a9dc4a872803616fae4938ac749b",
         "avbtool 不匹配",
     )
-    stock(original)
-    raw = compile_shim(work, cache, payloads(source)[0], ident, profile(source) == RELEASE)
-    b = make(original, source, raw)
-    meta = verify(b, original, source, raw)
+    if live_sha is not None:
+        need(isinstance(slot, Slot) and original == work / "backup" / slot.filename
+             and sha(checked(original)) == live_sha, "安装必须使用本次从平板当前槽提取的 boot")
+    else:
+        need(slot is None, "离线构建不能指定设备写入槽")
+    retained = live_sha is not None and live_sha != STOCK
+    if retained:
+        print("正在核对本机已有菜单、Android 内核和 Armada 版本。", flush=True)
+        current = installed_payload(original)
+        android = restore_android(current)
+    else:
+        print("正在用本机原厂 boot 制作双系统菜单。", flush=True)
+        android = stock(original)
+    kernel, v02 = payloads(source)[0], profile(source) == RELEASE
+    raw = compile_shim(work, cache, kernel, ident, v02)
+    b = make(android, source, raw)
+    legacy = False
+    if retained:
+        # An existing R4 must still match exactly. It only supports A and is
+        # never used to create a new temporary image or a signed boot.
+        if current != b and slot is Slot.A:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                raw = compile_shim(Path(tmp), cache, kernel, ident, v02, compare_r4=True)
+            b = make(android, source, raw)
+            legacy = True
+        need(current == b, "本机菜单与所选 Armada 版本、分区或菜单程序不匹配。请使用原安装版本，已停止。")
+    meta = verify(b, android, source, raw)
+    meta.update(partuuid=ident, live_boot_sha256=live_sha, retained=retained,
+                slot=slot.value if slot else None, legacy_r4=legacy)
+    if retained:
+        # avbtool resolves the hash descriptor relative to a file named boot.img.
+        # Work in an isolated directory so it cannot verify an unrelated sibling.
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            copy = Path(tmp) / "boot.img"
+            shutil.copyfile(original, copy)
+            need(sha(copy) == live_sha, "本次引导备份已变更")
+            details(copy)
+            avb("verify_image", "--image", copy)
+        save(work / "menu.json", meta)
+        print("本机现有菜单与本次构建完全匹配，将保留原引导。", flush=True)
+        return meta
+    meta["stock_boot_sha256"] = sha(checked(original))
+    need(meta["stock_boot_sha256"] == STOCK, "原厂备份在构建期间发生变化")
     (work / "temporary.img").write_bytes(b)
     salt, props = details(original)
     key = work / "local.pem"
@@ -290,7 +367,7 @@ def build(work, cache, source, original, ident):
         "--image",
         f,
         "--partition_size",
-        "201326592",
+        str(BOOT_BYTES),
         "--partition_name",
         "boot",
         "--hash_algorithm",
@@ -308,12 +385,12 @@ def build(work, cache, source, original, ident):
     assert details(f) == (salt, props)
     out = avb("verify_image", "--image", f, "--key", key)
     print(out[:310])
-    assert f.stat().st_size == 201326592
+    assert f.stat().st_size == BOOT_BYTES
     with f.open("rb") as fd:
         assert fd.read(len(b)) == b
         fd.seek(-64, 2)
         foot = fd.read(64)
         assert foot.startswith(b"AVBf") and struct.unpack_from(">QQ", foot, 12) == (len(b), len(b))
-    meta.update(signed=sha(f), partuuid=ident)
+    meta.update(signed=sha(f))
     save(work / "menu.json", meta)
     return meta

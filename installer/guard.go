@@ -38,11 +38,16 @@ func sameTable(r io.ReaderAt, want string) bool {
 	n, err = r.ReadAt(b[6*block:], (last-4)*block)
 	return err == nil && n == 5*block && fmt.Sprintf("%x", sha256.Sum256(b[:])) == want
 }
+func runningSlot(config string) bool {
+	matches := regexp.MustCompile("(?m)^[ \\t]*androidboot\\.slot_suffix[ \\t]*=[ \\t]*(.*)$").FindAllStringSubmatch(config, -1)
+	return (bootSuffix == "_a" || bootSuffix == "_b") && len(matches) == 1 &&
+		strings.TrimSpace(matches[0][1]) == "\""+bootSuffix+"\""
+}
 func guard(before bool) string {
 	const a = "/sys/block/sda/"
 	need(os.Getuid() == 0 && get(a+"dev") == "8:0" && get(a+"queue/logical_block_size") == "4096" &&
 		get(a+"size") == fmt.Sprint(diskBlocks*8) && get(a+"device/model") == ufsModel && get(a+"device/rev") == ufsRev, "target UFS")
-	need(strings.Contains(get("/proc/bootconfig"), "androidboot.slot_suffix = \"_a\""), "slot")
+	need(runningSlot(get("/proc/bootconfig")), "slot")
 	data, digest := newBlocks, afterSHA
 	if before {
 		data, digest = oldBlocks, beforeSHA

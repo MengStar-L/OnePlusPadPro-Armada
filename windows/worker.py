@@ -10,7 +10,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'installer')]
 import flash, device, portable, gpt, release
-from common import STOCK, SOURCES, NEW, RELEASE, GIB, WORK_EXTRA, checked, sha, need, profile
+from common import STOCK, SOURCES, NEW, RELEASE, GIB, WORK_EXTRA, need, profile
 
 def send(kind, *fields):
     print('@@'+json.dumps([kind,*map(str,fields)],ensure_ascii=False),flush=True)
@@ -28,14 +28,6 @@ def locate(folder):
                 profile(d)
                 return d
     raise ValueError('未找到完整镜像。请切回自动下载，或选择存放同一版本全部文件的文件夹。')
-
-def original():
-    send('stock','请选择这台平板之前备份的原厂 boot_a.img。没有备份请取消。')
-    result=sys.stdin.readline().strip()
-    need(result,'未选择原厂备份，已停止')
-    f=Path(result).resolve()
-    need(sha(checked(f))==STOCK,'原厂引导校验不匹配')
-    return f
 
 def work_ready(path):
     send('folder',path)
@@ -86,7 +78,7 @@ def main(config):
         send('done','下载和校验完成。保持保存位置不变，点「检查并继续」即可复用。')
         return
     source=Path(config['source']) if config['source'] else None
-    args=SimpleNamespace(work=base,mode=mode,source=source,stock=None,public_key=None)
+    args=SimpleNamespace(work=base,mode=mode,source=source,public_key=None)
     if mode=='apps':
         need(items,'请至少勾选一项工具')
         send('stage','正在打包所选工具')
@@ -107,13 +99,14 @@ def main(config):
         return
     dev=device.Device()
     pair=dev.probe()
+    slot=dev.slot
     current=dev.bootsum()
     exists=gpt.inspect(pair)
     if not exists:
         dev.read_fs(gpt.layout(pair).userdata)
     if mode=='check':
-        send('done',dev.hardware.label+"。"+flash.check_space(dev,pair)+
-             ('原厂引导匹配。' if current==STOCK else '引导与原厂不同，安装需核对备份。'))
+        send('done',dev.hardware.label+f" · 当前 {slot.name} 槽（{slot.boot}）。"+flash.check_space(dev,pair)+
+             ('原厂引导匹配。' if current==STOCK else '引导已修改，重装仅接受与本机匹配的菜单。'))
         return
     need(exists or current==STOCK,'原厂引导不匹配，拒绝首次分区')
     if exists:
@@ -123,22 +116,20 @@ def main(config):
         args.size_gib=capacity(dev,pair,base,not args.source)
     flash.require_pc(base, args.size_gib)
     args.mode=route(pair,args.size_gib)
-    if current!=STOCK:
-        args.stock=original()
     selected=profile(args.source) if args.source else RELEASE
     if selected==RELEASE:
         flash.confirm_release()
         if not args.source:
             send('stage','从 GitHub 下载并校验 Armada OS v0.2')
             args.source=release.download(base,install_gib=args.size_gib)
-    send('stage','核对系统文件并备份平板')
+    send('stage',f'当前 {slot.name} 槽 · 提取 {slot.boot} 并备份，不切槽')
     def setup():
         send('stage','准备安装工具 · 首次联网下载可能需要几分钟')
         portable.prepare(base,'full',items)
         send('stage','制作这台平板专用的系统镜像')
-    flash.execute(args,items_selected=items,notify=work_ready,request_stock=original,prepare_tools=setup,
-                  expected_device=(dev.serial,pair,current,dev.hardware),approved_source=selected)
-    send('done','已完成安装。重启时用音量键选择系统，短按电源确认。请妥善保存 backup。')
+    flash.execute(args,items_selected=items,notify=work_ready,prepare_tools=setup,
+                  expected_device=(dev.serial,pair,current,dev.hardware,slot),approved_source=selected)
+    send('done',f'安装完成，使用 {slot.name} 槽（{slot.boot}）。重启时用音量键选择系统，短按电源确认。请妥善保存 backup。')
 
 if __name__=='__main__':
     try:

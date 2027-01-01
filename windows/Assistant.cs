@@ -129,7 +129,7 @@ class Assistant {
         B("Start").Content=apps?"生成工具包":"检查并继续";
         T("Status").Foreground=Color("#37516C");
         T("Hint").Text=apps?"无需连接平板或重装系统。选择工具，生成后将 apps 文件夹复制到 Armada。":"请先备份个人资料，在已解锁、已 root 的 ColorOS 中开启 USB 调试。分区、重装或写入引导可能导致数据丢失或无法开机。";
-        T("Status").Text=apps?"常用三项可以离线打包。":"点「检查并继续」自动识别配置。首次安装可选空间，重装沿用原大小。";
+        T("Status").Text=apps?"常用三项可以离线打包。":"自动识别当前 A/B 槽，不切槽。首次安装可选空间，重装沿用原大小。";
         U("Open").Visibility=Visibility.Collapsed;
     }
 
@@ -217,7 +217,9 @@ class Assistant {
     bool Confirm(string key,string msg){
         if(key.StartsWith("SHRINK OPD2404 "))key="SHRINK";
         var risk=new Dictionary<string,string>{{"FIRST","进入首次分区流程"},{"SHRINK","我已备份并有恢复途径"},{"EXPERIMENTAL SIZE","了解未实测风险"},
-            {"COMMIT GPT","缩小数据区并改写分区表"},{"ERASE LINUX","清空 Linux 并安装"},{"FLASH BOOT_A","覆盖 boot_a"},{"EXPERIMENTAL 54","接受实验版本"},{"EXPERIMENTAL 73","使用 7.3 实验版"}};
+            {"COMMIT GPT","缩小数据区并改写分区表"},{"ERASE LINUX","清空 Linux 并安装"},
+            {"FLASH BOOT_A","覆盖 boot_a"},{"FLASH BOOT_B","覆盖 boot_b"},
+            {"EXPERIMENTAL 54","接受实验版本"},{"EXPERIMENTAL 73","使用 7.3 实验版"}};
         if(key=="SDK"){
             var choice=MessageBox.Show(w,msg+"\n\n是 = 同意并下载，否 = 仅打开许可页面，取消 = 停止。","Android SDK",MessageBoxButton.YesNoCancel,MessageBoxImage.Question,MessageBoxResult.Cancel);
             if(choice==MessageBoxResult.No)Visit("https://developer.android.com/studio/terms");
@@ -242,7 +244,7 @@ class Assistant {
         ok.Click+=(s,e)=>d.DialogResult=true;
         panel.Children.Add(cancel);panel.Children.Add(ok);box.Children.Add(panel);d.Content=box;
         bool yes=d.ShowDialog()==true;
-        if(yes && (key=="COMMIT GPT" || key=="ERASE LINUX" || key=="FLASH BOOT_A"))writing=true;
+        if(yes && (key=="COMMIT GPT" || key=="ERASE LINUX" || key=="FLASH BOOT_A" || key=="FLASH BOOT_B"))writing=true;
         return yes;
     }
     void Log(string msg){
@@ -275,9 +277,6 @@ class Assistant {
         }else if(kind=="ask"){
             T("Status").Text="等待你确认下一步";
             Send(p,Confirm(value,parts[2])?"OK":"CANCEL");
-        }else if(kind=="stock"){
-            var file=new Microsoft.Win32.OpenFileDialog{Title=value,Filter="原厂启动备份|*.img"};
-            Send(p,file.ShowDialog(w)==true ? file.FileName:"");
         }else if(kind=="stage"){Log(value);T("Status").Text=value;}
         else if(kind=="folder"){folder=value;U("Open").Visibility=Visibility.Visible;}
         else if(kind=="done"){ended=true;T("Status").Text=value;T("Status").Foreground=Color("#087759");Log(value);}

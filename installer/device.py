@@ -4,9 +4,50 @@ from common import *
 import base64, re, time
 import gpt, struct
 from dataclasses import dataclass
+from enum import Enum
 
 BOOT_BYTES = 192 << 20
-PARTITIONS = "boot_a init_boot_a vendor_boot_a dtbo_a vbmeta_a vbmeta_system_a vbmeta_vendor_a abl_a abl_b persist nonmodemst1 nonmodemst2 modem_a modem_b".split()
+
+
+class Slot(Enum):
+    A = "a"
+    B = "b"
+
+    @classmethod
+    def detect(cls, suffix):
+        need(suffix in ("_a", "_b"), "无法确认当前启动槽，已停止")
+        return cls(suffix[1])
+
+    @property
+    def suffix(self):
+        return "_" + self.value
+
+    @property
+    def index(self):
+        return 0 if self is Slot.A else 1
+
+    @property
+    def boot(self):
+        return "boot" + self.suffix
+
+    @property
+    def filename(self):
+        return self.boot + ".img"
+
+    @property
+    def node(self):
+        # Cross-check the by-name link against the OPD2404 UFS layout.
+        return "/dev/block/" + ("sde13" if self is Slot.A else "sde48")
+
+    @property
+    def partitions(self):
+        paired = "boot init_boot vendor_boot dtbo vbmeta vbmeta_system vbmeta_vendor".split()
+        return [name + self.suffix for name in paired] + (
+            "abl_a abl_b persist nonmodemst1 nonmodemst2 modem_a modem_b".split()
+        )
+
+    def record(self, digest):
+        return {"slot": self.value, "partition": self.boot, "file": self.filename, "sha256": digest}
 
 
 # The GUI supplies a blocking dialog. Command line sessions keep typed confirmation.
@@ -138,8 +179,19 @@ class Device:
              "F2FS 主区起点不一致")
         return main, users
 
+    def check_mapping(self, slot):
+        need(self.shell("readlink -f /dev/block/by-name/" + slot.boot) == slot.node,
+             slot.boot + " 映射有误，已停止")
+
     def bootsum(self):
-        return self.shell("sha256sum /dev/block/sde13", 240).split()[0]
+        slot = self.slot
+        need(self.shell("getprop ro.boot.slot_suffix", root=False) == slot.suffix,
+             "当前槽已变化，禁止继续")
+        self.check_mapping(slot)
+        result = self.shell("sha256sum " + slot.node, 240).split()
+        need(len(result) == 2 and re.fullmatch("[0-9a-f]{64}", result[0])
+             and result[1] == slot.node, "无法校验当前 " + slot.boot)
+        return result[0]
 
     def probe(self, expected=None, boot=None):
         need(single() == self.serial, "USB 设备已变化")
@@ -148,17 +200,20 @@ class Device:
             "getprop ro.build.display.id; getprop ro.boot.slot_suffix; getprop sys.boot_completed",
             root=False,
         )
-        need(
-            props.splitlines() == ["OPD2404_17.0.0.101(CN01)", "_a", "1"],
-            "ColorOS 版本、槽位或启动状态不匹配",
-        )
+        lines = props.splitlines()
+        need(len(lines) == 3 and lines[0] == "OPD2404_17.0.0.101(CN01)" and lines[2] == "1",
+             "ColorOS 版本或启动状态不匹配")
+        slot = Slot.detect(lines[1])
+        need(getattr(self, "slot", slot) is slot, "本次操作期间启动槽已变化，已停止")
         need(sh("id -u") == "0", "需要为 ADB shell 授予 su 权限")
-        cfg = dict(re.findall(r'androidboot\.(\S+)\s*=\s*"([^"]*)"', sh("cat /proc/bootconfig")))
+        config = sh("cat /proc/bootconfig")
+        cfg = dict(re.findall(r'androidboot\.(\S+)\s*=\s*"([^"]*)"', config))
+        suffixes = re.findall(r'(?m)^[ \t]*androidboot\.slot_suffix[ \t]*=[ \t]*(.*)$', config)
         need(
             cfg.get("vbmeta.device_state") == "unlocked"
-            and cfg.get("slot_suffix") == "_a"
+            and [x.strip() for x in suffixes] == ['"' + slot.suffix + '"']
             and cfg.get("boot_devices") == "soc/1d84000.ufshc",
-            "引导锁或启动设备不匹配",
+            "引导锁、启动槽或启动设备不匹配",
         )
         mem = int(re.search(r"(?m)^MemTotal:\s+(\d+) kB", sh("cat /proc/meminfo"))[1])
         ram = ram_tier(mem)
@@ -166,23 +221,26 @@ class Device:
         model, rev = sh("cat /sys/block/sda/device/model /sys/block/sda/device/rev").split()
         need(all(re.fullmatch(r"[A-Za-z0-9_.+-]{1,32}", x) for x in (model, rev)),
              "无法确认 UFS 型号及固件")
-        need(sh("readlink -f /dev/block/by-name/boot_a") == "/dev/block/sde13", "boot_a 映射有误")
-        for n, want in ((1, 0), (2, 0), (4, 0), (6, 1), (7, 1)):
+        self.check_mapping(slot)
+        # IBootControl: next boot, running slot, count, merge, bootable, successful.
+        for n, want in ((1, slot.index), (2, slot.index), (3, 2), (4, 0), (6, 1), (7, 1)):
             reply = sh(
                 "/system/bin/service call android.hardware.boot.IBootControl/default "
                 + str(n)
-                + (" i32 0" if n >= 6 else "")
+                + (f" i32 {slot.index}" if n in (6, 7) else "")
             )
             m = re.search(r"Parcel\(\s*00000000\s+([0-9a-fA-F]{8})\b", reply)
-            need(m and int(m[1], 16) == want, "A 槽未成功启动或正在合并系统更新")
+            need(m and int(m[1], 16) == want,
+                 f"{slot.name} 槽与下次启动槽不一致、启动状态异常或更新尚未完成")
         need(sh("stat -c %s /metadata/ota/state; ls -A /metadata/ota/snapshots") == "0", "OTA 状态异常")
+        self.slot = slot
         pair = self.sectors("sda")
         geom = gpt.layout(pair)
         ident = geom.ident
         if expected is not None:
             need(pair == expected, "GPT 已发生改变")
         if boot is not None:
-            need(self.bootsum() == boot, "boot_a 与预期不符")
+            need(self.bootsum() == boot, slot.boot + " 与预期不符")
         hw = Hardware(ram, gpt.storage_gb(geom.blocks), model, rev)
         need(getattr(self, "hardware", hw) == hw, "设备内存或 UFS 标识发生变化")
         self.hardware = hw
@@ -209,10 +267,12 @@ class Device:
             need(
                 sh("if test -e /dev/block/sda15; then echo present; fi") == "", "磁盘布局已变，请先检查"
             )
-        print(hw.label + " · " + (f"已有 {geom.gib} GiB Linux" if ident else "尚未分区"), flush=True)
+        print(hw.label + f" · 当前 {slot.name} 槽 · " + (f"已有 {geom.gib} GiB Linux" if ident else "尚未分区"), flush=True)
         return pair
 
     def backup(self, work, pair):
+        slot = self.slot
+        initial = self.bootsum()
         folder = work / "backup"
         folder.mkdir()
         sums = {}
@@ -224,28 +284,35 @@ class Device:
                 f.write_bytes(content)
                 need(f.read_bytes() == content, "备份回读不一致")
                 sums[f.name] = sha(f)
-        for name in PARTITIONS:
+        for name in slot.partitions:
             print("备份和校验", name, flush=True)
             dev = self.shell("readlink -f /dev/block/by-name/" + name)
             need(re.fullmatch(r"/dev/block/sd[a-f][1-9]\d*", dev), "缺少关键分区 " + name)
             block = dev.rsplit("/", 1)[1]
             count = int(self.shell("cat /sys/class/block/" + block + "/size")) * 512
             need(0 < count <= 512 << 20, "关键分区长度异常")
+            if name == slot.boot:
+                need(dev == slot.node and count == BOOT_BYTES, slot.boot + " 映射或分区长度不匹配")
             f = folder / (name + ".img")
             with f.open("xb") as out:
                 p = self.adb("exec-out", "su -c 'cat " + dev + "'", stdout=out, timeout=480)
             need(not p.stderr and f.stat().st_size == count, "备份长度不匹配 " + name)
             sums[f.name] = sha(f)
             need(sums[f.name] == self.shell("sha256sum " + dev, 360).split()[0], "校验失败 " + name)
+        need(sums[slot.filename] == initial, "提取期间引导发生变化")
+        self.probe(pair, initial)
+        save(folder / "slot.json", slot.record(initial))
+        sums["slot.json"] = sha(folder / "slot.json")
         save(folder / "checksums.json", sums)
         print("关键分区备份位于", folder, "，不含个人文件、应用或旧 Linux。")
-        return sums["boot_a.img"]
+        return initial
 
     def fb(self, *args, timeout=15):
         r = run(self.fastpath, "-s", self.serial, *args, capture_output=True, timeout=timeout)
         return (r.stderr + r.stdout).decode(errors="replace")
 
     def fastboot(self, pair):
+        slot = self.slot
         geom = gpt.layout(pair)
         self.adb("reboot", "bootloader")
         for _ in range(60):
@@ -256,24 +323,28 @@ class Device:
         need(rows == [self.serial, "fastboot"], "找不到相同设备的 Bootloader Fastboot")
         values = {
             "product": "pineapple",
-            "current-slot": "a",
+            "current-slot": slot.value,
             "unlocked": "yes",
             "is-userspace": "no",
-            "slot-successful:a": "yes",
-            "slot-unbootable:a": "no",
+            "slot-successful:" + slot.value: "yes",
+            "slot-unbootable:" + slot.value: "no",
             "snapshot-update-status": "none",
-            "partition-size:boot_a": BOOT_BYTES,
+            "partition-size:" + slot.boot: BOOT_BYTES,
             "partition-size:userdata": geom.userdata * gpt.B,
         }
         if geom.gib:
             values["partition-size:linux"] = geom.gib * GIB
         for name, expected in values.items():
-            m = re.search("(?m)^" + re.escape(name) + r":\s*(\S+)", self.fb("getvar", name))
+            m = re.findall("(?m)^" + re.escape(name) + r":[ \t]*(\S+)[ \t\r]*$", self.fb("getvar", name))
             need(
-                m and (int(m[1], 0) if isinstance(expected, int) else m[1]) == expected,
+                len(m) == 1 and (int(m[0], 0) if isinstance(expected, int) else m[0]) == expected,
                 "Fastboot 检查失败 " + name,
             )
-        print("已确认 Bootloader Fastboot，A 槽正常且已解锁")
+        print(f"已确认 Bootloader Fastboot，{slot.name} 槽正常且已解锁")
+
+    def verify_fastboot_slot(self):
+        values = re.findall(r"(?m)^current-slot:[ \t]*(\S+)[ \t\r]*$", self.fb("getvar", "current-slot"))
+        need(values == [self.slot.value], "Fastboot 当前槽与本次备份不符，已停止")
 
     def wait_android(self, pair, boot):
         print("等待 ColorOS 完成启动，请解锁屏幕并允许 USB 调试。", flush=True)

@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "installer"))
 from common import *
 import argparse, time
-from device import Device, confirm
+from device import Device, Slot, confirm
 import gpt, actions
 from bundle import choose, bundle, ITEMS
 
@@ -31,7 +31,7 @@ def select():
 
 
 def plan():
-    print("仅支持 OPD2404 · 按实际内存及 UFS 布局检查 · ColorOS 17.0.0.101(CN01) · 已解锁且 A 槽正常")
+    print("仅支持 OPD2404 · ColorOS 17.0.0.101(CN01) · 已解锁 · 自动识别当前 A/B 槽，不切槽")
     print("已有分区 → 备份 → 可选工具 → 覆盖 linux → 临时试启动两套系统 → 安装菜单")
     print("首次分区还将缩小 userdata 并修改 GPT，有永久丢失数据及无法开机的风险。")
     print("请先阅读 README 和 docs/recovery.md。图形助手可自动下载 v0.2。命令行版可用以下任一套文件。")
@@ -72,27 +72,29 @@ def supported(pair, mode, gib=None):
     return ident, pair
 
 
-def verified_backup(work):
+def verified_backup(work, slot=None):
     d = work / "backup"
     manifest = json.loads(checked(d / "checksums.json").read_text(encoding="utf-8"))
     for name, digest in manifest.items():
         need(Path(name).name == name and sha(checked(d / name)) == digest, "备份校验失败 " + name)
+    if slot is not None:
+        need(slot.filename in manifest and "slot.json" in manifest
+             and json.loads((d / "slot.json").read_text(encoding="utf-8")) == slot.record(manifest[slot.filename]),
+             "备份与本次启动槽不符")
     return manifest
 
 
-def check_current(current, work, ident):
-    if current == STOCK:
-        return
-    # A local R4 can be retained only when its entire unsigned payload matches.
-    with (work / "backup/boot_a.img").open("rb") as f:
-        temp = (work / "temporary.img").read_bytes()
-        need(
-            f.read(len(temp)) == temp and ident.encode() in temp,
-            "现有引导既非匹配原版也非本次同载荷菜单。停止。",
-        )
+def capture_boot(dev, work, pair, expected):
+    """Use only this run's full, verified copy of the running slot."""
+    slot = dev.slot
+    print(f"正在从平板提取当前 {slot.name} 槽的 {slot.boot} 并备份关键分区。", flush=True)
+    actual = dev.backup(work, pair)
+    need(dev.slot is slot and actual == expected == verified_backup(work, slot)[slot.filename],
+         "当前引导与本次备份不一致")
+    return work / "backup" / slot.filename
 
 
-def build_image(work, cache, src, stock, ident, items, pub, target, *, compact=False):
+def build_image(work, cache, src, original, ident, items, pub, target, *, live_sha=None, slot=None, compact=False):
     from extract import extract
     from pack import pack
     from boot import build
@@ -100,8 +102,8 @@ def build_image(work, cache, src, stock, ident, items, pub, target, *, compact=F
 
     for name in ["go", "zig", "openssl", "7z", "qemu-system-x86_64"]:
         tool(name)
+    meta = build(work, cache, src, original, ident, live_sha=live_sha, slot=slot)
     apps = bundle(work, cache, items, pub)
-    meta = build(work, cache, src, stock, ident)
     raw = work / "root.ext4"
     print("正在解压并校验 Armada OS，文件较大，请等待。", flush=True)
     extract(src, raw, profile(src))
@@ -127,15 +129,17 @@ def confirm_release():
     )
 
 
-def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_tools=None, expected_device=None, approved_source=None):
+def execute(a, *, items_selected=None, notify=None, prepare_tools=None, expected_device=None, approved_source=None):
     mode = a.mode or select()
+    need(mode == "build" or not getattr(a, "stock", None),
+         "--stock 仅供离线构建。安装时助手会自动读取平板当前的引导。")
     if mode == "plan":
         return plan()
     if mode == "check":
         dev = Device()
         pair = dev.probe()
         print(check_space(dev, pair))
-        print("原厂 boot_a 匹配" if dev.bootsum() == STOCK else "非基准原厂引导，暂不能直接安装")
+        print(f"本机原厂 {dev.slot.boot} 匹配" if dev.bootsum() == STOCK else "引导已修改，重装仅接受与本机匹配的菜单")
         return
     base = (a.work or (Path.home() / "OPD-Armada")).resolve()
     need(not base.is_relative_to(ROOT) and "," not in str(base), "工作目录必须在仓库外，路径不能含逗号")
@@ -157,7 +161,7 @@ def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_
     if mode == "backup":
         dev = Device()
         dev.backup(work, dev.probe())
-        verified_backup(work)
+        verified_backup(work, dev.slot)
         return
     gib = getattr(a, "size_gib", None)
     source = a.source.resolve()
@@ -172,10 +176,11 @@ def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_
             "EXPERIMENTAL 54",
         )
     verify_sources(source)
-    old = fs = None
+    old = fs = previous = slot = None
     if mode == "build":
         need(a.stock and a.partuuid, "离线构建需要 --stock 和 --partuuid，仅填写目标平板的值")
-        stock = a.stock.resolve()
+        original = a.stock.resolve()
+        need(sha(checked(original)) == STOCK, "离线构建需要已适配的原厂引导")
         ident = linux_id(a.partuuid)
         need(a.disk_blocks and gib, "离线构建需明确提供 --disk-blocks 和 --size-gib")
         gpt.storage_gb(a.disk_blocks)
@@ -185,11 +190,14 @@ def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_
     else:
         dev = Device()
         pair = dev.probe()
+        slot = dev.slot
+        previous = dev.bootsum()
         if expected_device:
-            need((dev.serial, pair, dev.bootsum(), dev.hardware) == expected_device,
-                 "设备、分区或引导已改变，请重新检查")
+            need((dev.serial, pair, previous, dev.hardware, slot) == expected_device,
+                 "设备、槽位、分区或引导已改变，请重新检查")
         before = gpt.layout(pair)
         if mode == "partition":
+            need(previous == STOCK, "当前 boot 不是已适配的原厂引导，拒绝首次分区")
             need(not before.ident, "已有 Linux 分区，禁止二次缩容")
             free = dev.free()
             if gib is None:
@@ -204,38 +212,30 @@ def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_
         ident, after = supported(pair, mode, gib)
         target = gpt.layout(after)
         require_pc(work, target.gib)
-        if (target.gib != 64 or (dev.hardware.ram, dev.hardware.storage) != (12, 256)
+        if (slot is Slot.B or target.gib != 64 or (dev.hardware.ram, dev.hardware.storage) != (12, 256)
                                     or (dev.hardware.model, dev.hardware.revision) != ("HN8T15DEHKX075","A003")):
-            confirm(f"{dev.hardware.label}，Armada {target.gib} GiB。此配置未实机验证，有无法开机风险。",
+            confirm(f"{dev.hardware.label}，Armada {target.gib} GiB。当前 {slot.name} 槽，"
+                    f"引导目标为 {slot.boot}。此配置未实机验证，有无法开机风险。",
                     "EXPERIMENTAL SIZE")
-        previous = dev.backup(work, pair)
-        need(verified_backup(work)["boot_a.img"] == previous, "引导备份不匹配")
-        stock = work / "backup/boot_a.img"
-        if previous != STOCK:
-            if request_stock and mode == 'install' and not a.stock:
-                a.stock = request_stock()
-            need(
-                mode == "install" and a.stock,
-                "需要匹配的原厂 boot_a。仅允许原厂或与本工具相同载荷的菜单。",
-            )
-            stock = a.stock.resolve()
-        dev.probe(pair, previous)
-    need(sha(checked(stock)) == STOCK, "原厂引导校验失败，禁止继续")
+        original = capture_boot(dev, work, pair, previous)
     items = choose() if items_selected is None else items_selected
     if prepare_tools:
         prepare_tools()
     print("所选组件", "、".join(ITEMS[k][0] for k in items) or "无")
     print(f"本次 Armada OS 分区 {target.gib} GiB", flush=True)
     info, meta = build_image(
-        work, cache, source, stock, ident, items, a.public_key, target, compact=notify is not None
+        work, cache, source, original, ident, items, a.public_key, target,
+        live_sha=previous, slot=slot, compact=notify is not None
     )
     if mode == "build":
         return
-    check_current(previous, work, ident)
+    need(dev.slot is slot and meta.get("slot") == slot.value
+         and meta.get("live_boot_sha256") == previous and meta["partuuid"] == ident
+         and meta["retained"] == (previous != STOCK), "菜单与本次设备备份或 Linux 分区不匹配")
     path = "/data/local/tmp/opd-" + uuid.uuid4().hex
-    files = actions.helpers(work, path, info, after, dev.hardware, old, fs)
-    save(work / "helpers.json", dict(files=files, path=path, gib=target.gib))
-    need(verified_backup(work)["boot_a.img"] == previous, "备份发生变化")
+    files = actions.helpers(work, path, info, after, dev.hardware, slot, old, fs)
+    save(work / "helpers.json", dict(files=files, path=path, gib=target.gib, slot=slot.value))
+    need(verified_backup(work, slot)[slot.filename] == previous, "备份发生变化")
     if mode == "partition":
         actions.partition(dev, work, path, old, after, previous, files, info["bytes"])
     elif previous == STOCK:
@@ -250,7 +250,7 @@ def execute(a, *, items_selected=None, notify=None, request_stock=None, prepare_
     if previous == STOCK:
         actions.menu(dev, work, after, previous, meta)
     else:
-        print("已保留相同载荷的引导菜单，无需重刷 boot_a。")
+        print(f"已保留相同载荷的引导菜单，无需重刷 {slot.boot}。")
 
 
 def main():
@@ -260,7 +260,7 @@ def main():
     p.add_argument("--work", type=Path, help="仓库之外的私有目录，默认用户目录下 OPD-Armada")
     p.add_argument("--size-gib", type=int, help="首次分区容量，整数 GiB，省略将询问")
     p.add_argument("--disk-blocks", type=int, help="仅离线构建，目标 sda 的 4 KiB 总块数")
-    p.add_argument("--stock", type=Path, help="本机原厂 boot_a.img")
+    p.add_argument("--stock", type=Path, help="仅 build 离线构建使用的本机原厂 boot 镜像")
     p.add_argument("--partuuid", help="离线构建目标 linux 的 PARTUUID")
     p.add_argument("--public-key", type=Path, help="已有 SSH Ed25519 公钥 .pub")
     try:

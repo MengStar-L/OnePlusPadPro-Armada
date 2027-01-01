@@ -63,13 +63,13 @@ python -X utf8 -IB installer/download.py --ci54
 1. 先确认自己能从关机状态用实体按键进入 Bootloader Fastboot。测试设备使用电源键和音量减，其他固件可能不同。只能进 fastbootd 时停止。
 2. 在 ColorOS 开启 USB 调试，连接一台平板，解锁屏幕，允许本机调试，在 root 管理器中允许 ADB Shell 使用 `su`。
 3. 双击 `Start.cmd`，选 1。通过后选 3 再单独备份。请把整个 `backup` 目录复制到其他存储。不要分享这些文件。
-4. 核对已备份 `boot_a.img` 的 SHA-256。仅支持 `e4890b8e56832c75a9a6f8d583c8dbb3d120464a9e725aa4bd15afc412ee0ee9` 对应的原厂启动镜像。普通首次安装直接使用现场备份，无需下载别人的镜像。
-5. [回到命令行说明](manual.md)选择合适入口。若设备已经装有同一菜单，使用本机保留的原厂备份作为 `--stock`，助手会比对当前引导载荷。载荷不同时会停止。
+4. [回到命令行说明](manual.md)选择合适入口。安装时会从当前启动槽提取完整的 `boot_a.img` 或 `boot_b.img`，核对提取前后的设备校验值，把槽位记录在 `backup/slot.json`。首次制作菜单仅支持 SHA-256 为 `e4890b8e56832c75a9a6f8d583c8dbb3d120464a9e725aa4bd15afc412ee0ee9` 的原厂引导。该值只用于判断兼容性。
+5. 已有双系统菜单时，重装会核对本机菜单中的 Android 启动头和内核、Linux 组件、分区标识和菜单程序。完全匹配才允许保留菜单并重装 Linux。请保留首次安装前的原厂备份用于救援。**仅恢复菜单请勿使用重装入口，重装会清空 Linux。**
 
 <details>
 <summary>把镜像和工作目录放在其他磁盘</summary>
 
-将示例路径换为本机路径。无模式参数时仍会显示菜单。`--stock` 只在已有相同菜单或仅离线构建时需要。
+将示例路径换为本机路径。无模式参数时仍会显示菜单。连接设备安装时禁止传入 `--stock`。
 
 ```powershell
 .\Start.cmd --source E:\ArmadaFiles --work E:\ArmadaWork

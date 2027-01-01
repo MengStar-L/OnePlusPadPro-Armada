@@ -105,8 +105,8 @@ static char *locate(const void *d,int n){
     return token;
 }
 static Target exit_a(char *token,const char *code){if(token)memcpy(token,code,5);return back;}
-/* Check only the bootconfig trailer if present. Never pass Android's initrd,
- * Android arguments, serial, keys or other private data into Linux. */
+#ifdef OPD_COMPARE_R4
+/* Reproduce the original A-only binary for byte comparison, never for installation. */
 static char slot(Range init){
     if(init.hi-init.lo<24)return 'x';
     const B *end=(const B*)init.hi;
@@ -133,6 +133,71 @@ static char slot(Range init){
     }
     return 'x';
 }
+#else
+/* Resolve the running slot again on each boot. Copy only the suffix into Linux. */
+static bool space(B c){return c==' '||c=='\t';}
+static bool endline(B c){return !c||c=='\n'||c=='\r';}
+static char read_slot(const B *p,unsigned n,bool cmdline){
+    const char key[]="androidboot.slot_suffix";
+    char found='x';
+    for(unsigned i=0;i<n;){
+        while(i<n&&(space(p[i])||endline(p[i])))i++;
+        if(i==n)break;
+        if(n-i<sizeof(key)-1||memcmp(p+i,key,sizeof(key)-1)){
+            while(i<n&&!endline(p[i])&&!(cmdline&&space(p[i])))i++;
+            continue;
+        }
+        i+=sizeof(key)-1;
+        while(i<n&&space(p[i]))i++;
+        if(found!='x'||i>=n||p[i++]!='=')return '!';
+        while(i<n&&space(p[i]))i++;
+        bool quoted=i<n&&p[i]=='"';
+        if(quoted)i++;
+        if(i+2>n||p[i++]!='_'||(p[i]!='a'&&p[i]!='b'))return '!';
+        found=p[i++];
+        if(quoted&&(i>=n||p[i++]!='"'))return '!';
+        if(!cmdline)while(i<n&&space(p[i]))i++;
+        if(i<n&&!endline(p[i])&&!(cmdline&&space(p[i])))return '!';
+    }
+    return found;
+}
+static char config_slot(Range init){
+    if(init.hi-init.lo<24)return 'x';
+    for(int i=0;i<4;i++){
+        const B *footer=(const B*)init.hi-i-20;
+        if(memcmp(footer+8,"#BOOTCONFIG\n",12))continue;
+        unsigned n=0,sum=0,actual=0;
+        memcpy(&n,footer,4);memcpy(&sum,footer+4,4);
+        if(n>32768||n>(U)footer-init.lo)return '!';
+        const B *p=footer-n;
+        for(unsigned j=0;j<n;j++)actual+=p[j];
+        if(sum!=actual)return '!';
+        return read_slot(p,n,false);
+    }
+    return 'x';
+}
+static char running_slot(Range init,const void *dt,int chosen){
+    char result=config_slot(init);
+    int len;
+    const B *args=fdt_getprop(dt,chosen,"bootargs",&len);
+    if(!args||len<1||len>8192||args[len-1])return '!';
+    char other=read_slot(args,len,true);
+    if(other!='x'){
+        if(result!='x'&&result!=other)return '!';
+        result=other;
+    }
+    int node=fdt_path_offset(dt,"/firmware/android");
+    if(node>=0){
+        const B *s=fdt_getprop(dt,node,"slot_suffix",&len);
+        if(s){
+            if(len!=3||s[0]!='_'||s[2]||(s[1]!='a'&&s[1]!='b')||
+               (result!='x'&&result!=s[1]))return '!';
+            result=s[1];
+        }
+    }
+    return result;
+}
+#endif
 static bool tree_patch(void *out,int cap,Range *mem,int nr,char suffix){
     if(fdt_node_check_compatible(out,0,"oneplus,caihong")||fdt_node_check_compatible(out,0,"qcom,sm8650")||
        !streq(out,fdt_path_offset(out,"/soc@0/ufshc@1d84000"),"status","okay")||
@@ -155,9 +220,18 @@ static bool tree_patch(void *out,int cap,Range *mem,int nr,char suffix){
 #endif
         ;
     char args[384];unsigned n=strlen(cmd);
+#ifdef OPD_COMPARE_R4
     if(n+sizeof(" androidboot.slot_suffix=_a")>sizeof(args))return false;
     memcpy(args,cmd,n+1);
     if(suffix=='a')memcpy(args+n," androidboot.slot_suffix=_a",sizeof(" androidboot.slot_suffix=_a"));
+#else
+    const char key[]=" androidboot.slot_suffix=_";
+    if(n+sizeof(key)+1>sizeof(args)||(suffix!='a'&&suffix!='b'))return false;
+    memcpy(args,cmd,n);
+    memcpy(args+n,key,sizeof(key)-1);
+    args[n+sizeof(key)-1]=suffix;
+    args[n+sizeof(key)]=0;
+#endif
     if(fdt_setprop_string(out,chosen,"bootargs",args)||fdt_pack(out)||dt_validate(out,cap))return false;
     Range readback[64];int count;
     return banks(out,readback,&count)&&count==nr&&!memcmp(mem,readback,nr*sizeof(Range));
@@ -199,8 +273,13 @@ Target opd_route(U base,void *dt,U self){
         if(!inside(linuxr,nl,vendor[j])&&!cut(mem,&nm,vendor[j]))return exit_a(token,"cut02");
     }
     if(!inside(mem,nm,pack))return exit_a(token,"range");
+#ifdef OPD_COMPARE_R4
     char suffix=slot(init);
     if(suffix=='b'||suffix=='!')return exit_a(token,"slot2");
+#else
+    char suffix=running_slot(init,dt,chosen);
+    if(suffix!='a'&&suffix!='b')return exit_a(token,"slot2");
+#endif
     if(!tree_patch(ld,d->size,mem,nm,suffix))return exit_a(token,"dtb02");
     const char *decision=choose(dt,token,fw,vendor,nv);
     if(decision[0]!='v')return exit_a(token,decision);
